@@ -1,0 +1,1254 @@
+﻿@using System.Text.Json
+@using Microsoft.EntityFrameworkCore
+@using MapTesting.Data
+@using MapTesting.Models
+@inject IDbContextFactory<CampusDbContext> DbFactory
+@inject IWebHostEnvironment Env
+
+<!-- ==================== THANH TÁC VỤ TAB TÒA NHÀ ==================== -->
+<div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="admin-subtitle">
+        Upload ảnh thực tế, gán khoa/đơn vị và phân bổ phòng vào SQL Server
+    </div>
+    <button class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+            @onclick="SyncFromGeoJsonAsync"
+            disabled="@isBusy">
+        ⟳ Ghi đè đồng bộ từ JSON
+    </button>
+</div>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert @(isError ? "alert-danger" : "alert-success") alert-dismissible fade show rounded-4 border-0 shadow-sm py-2 px-3 small mb-3">
+            @statusMessage
+            <button type="button" class="btn-close py-2" @onclick="() => statusMessage = null"></button>
+        </div>
+    }
+
+    <div class="row g-3">
+        <!-- ==================== CỘT TRÁI: DANH SÁCH CÔNG TRÌNH ==================== -->
+        <div class="col-md-4 col-lg-3">
+            <aside class="admin-card admin-sidebar d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="section-eyebrow">Công trình</span>
+                    <span class="count-pill">@FilteredBuildings.Count()</span>
+                </div>
+
+                <!-- Ô tìm kiếm bo tròn -->
+                <div class="search-box mb-3">
+                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="7"></circle>
+                        <path d="m20 20-3.5-3.5"></path>
+                    </svg>
+                    <input class="search-input"
+                           placeholder="Tìm tên tòa, mã..."
+                           @bind="searchKeyword"
+                           @bind:event="oninput" />
+                    @if (!string.IsNullOrWhiteSpace(searchKeyword))
+                    {
+                        <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchKeyword = ""'>✕</button>
+                    }
+                </div>
+
+                <!-- Danh sách dạng thẻ mềm -->
+                <div class="building-list custom-scroll flex-grow-1">
+                    @if (buildings.Count == 0)
+                    {
+                        <div class="p-4 text-center text-muted small">
+                            Chưa có dữ liệu trong SQL Server.<br />
+                            Nhấn <strong>Ghi đè đồng bộ từ JSON</strong> ở góc trên bên phải để nạp nhanh.
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var b in FilteredBuildings)
+                        {
+                            var isSelected = selectedBuilding?.FeatureId == b.FeatureId;
+                            <button type="button"
+                                    class="building-item @(isSelected ? "active" : "")"
+                                    @onclick="() => SelectBuildingAsync(b.FeatureId)">
+                                <img src="@b.ImageUrl"
+                                     alt="@b.Name"
+                                     onerror="this.onerror=null;this.src='/images/buildings/default.jpg';"
+                                     class="building-thumb" />
+                                <div class="text-truncate flex-grow-1">
+                                    <div class="d-flex justify-content-between align-items-center gap-1">
+                                        <span class="b-name text-truncate">@b.Name</span>
+                                        @if (!string.IsNullOrWhiteSpace(b.Code))
+                                        {
+                                            <span class="b-code">@b.Code</span>
+                                        }
+                                    </div>
+                                    <div class="b-meta">
+                                        @b.Departments.Count khoa • @b.Rooms.Count phòng
+                                    </div>
+                                </div>
+                            </button>
+                        }
+
+                        @if (!FilteredBuildings.Any())
+                        {
+                            <div class="p-4 text-center text-muted small">
+                                Không tìm thấy công trình phù hợp.
+                            </div>
+                        }
+                    }
+                </div>
+            </aside>
+        </div>
+
+        <!-- ==================== CỘT PHẢI: CHỈNH SỬA CHI TIẾT ==================== -->
+        <div class="col-md-8 col-lg-9">
+            @if (selectedBuilding is null)
+            {
+                <div class="admin-card empty-state-card d-flex flex-column justify-content-center align-items-center text-center p-5">
+                    <div class="empty-icon mb-3">🏢</div>
+                    <h6 class="fw-bold text-dark mb-1">Chưa chọn công trình</h6>
+                    <p class="text-muted small mb-0" style="max-width: 360px;">
+                        Chọn một tòa nhà ở danh sách bên trái để upload ảnh đại diện, gán khoa/đơn vị trực thuộc và phân bổ phòng học.
+                    </p>
+                </div>
+            }
+            else
+            {
+                <div class="row g-3">
+                    <!-- 1. THÔNG TIN CƠ BẢN & UPLOAD ẢNH -->
+                    <div class="col-lg-6">
+                        <section class="admin-card h-100 d-flex flex-column">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="step-badge">1</span>
+                                    <h6 class="fw-bold mb-0 text-dark">Thông tin &amp; Ảnh đại diện</h6>
+                                </div>
+                                <span class="id-pill">@selectedBuilding.FeatureId</span>
+                            </div>
+
+                            <!-- Xem trước ảnh -->
+                            <div class="preview-wrap mb-3">
+                                <img src="@selectedBuilding.ImageUrl"
+                                     alt="@selectedBuilding.Name"
+                                     onerror="this.onerror=null;this.src='/images/buildings/default.jpg';"
+                                     class="preview-img" />
+                            </div>
+
+                            <!-- InputFile upload ảnh -->
+                            <div class="mb-3">
+                                <label class="modern-label">
+                                    Chọn ảnh mới (.jpg, .png, .webp — tối đa 5MB)
+                                </label>
+                                <InputFile OnChange="HandleImageUploadAsync"
+                                           accept=".jpg,.jpeg,.png,.webp"
+                                           class="form-control modern-input" />
+                            </div>
+
+                            <div class="row g-2 mb-3">
+                                <div class="col-8">
+                                    <label class="modern-label">Tên tòa nhà</label>
+                                    <input class="form-control modern-input" @bind="selectedBuilding.Name" />
+                                </div>
+                                <div class="col-4">
+                                    <label class="modern-label">Mã viết tắt</label>
+                                    <input class="form-control modern-input" @bind="selectedBuilding.Code" />
+                                </div>
+                            </div>
+
+                            <div class="mb-3 flex-grow-1">
+                                <label class="modern-label">Mô tả chi tiết</label>
+                                <textarea class="form-control modern-input" rows="3"
+                                          @bind="selectedBuilding.Description"></textarea>
+                            </div>
+
+                            <div class="d-flex gap-2 pt-1">
+                                <button class="btn btn-primary modern-btn flex-fill fw-semibold"
+                                        @onclick="SaveBuildingInfoAsync"
+                                        disabled="@isBusy">
+                                    Lưu thông tin tòa nhà
+                                </button>
+                                <button class="btn btn-soft-danger modern-btn fw-semibold"
+                                        @onclick="PromptDeleteBuilding"
+                                        disabled="@isBusy">
+                                    Xóa công trình
+                                </button>
+                            </div>
+                        </section>
+                    </div>
+
+                    <!-- 2. QUẢN LÝ KHOA / ĐƠN VỊ TRỰC THUỘC -->
+                    <div class="col-lg-6">
+                        <section class="admin-card h-100 d-flex flex-column">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <div class="d-flex align-items-center gap-2 text-truncate">
+                                    <span class="step-badge">2</span>
+                                    <h6 class="fw-bold mb-0 text-dark text-truncate">
+                                        Khoa / Đơn vị tại @selectedBuilding.Name
+                                    </h6>
+                                </div>
+                                <span class="count-pill">@selectedBuilding.Departments.Count</span>
+                            </div>
+
+                            <!-- Khung thêm khoa -->
+                            <div class="soft-form-box mb-3">
+                                <div class="row g-2">
+                                    <div class="col-12">
+                                        <input class="form-control modern-input"
+                                               placeholder="Tên khoa / phòng ban (VD: Khoa CNTT)"
+                                               @bind="newDeptName" />
+                                    </div>
+                                    <div class="col-8">
+                                        <input class="form-control modern-input"
+                                               placeholder="Vị trí văn phòng (VD: Tầng 2 - E4-201)"
+                                               @bind="newDeptOffice" />
+                                    </div>
+                                    <div class="col-4">
+                                        <button class="btn btn-primary modern-btn w-100 fw-semibold"
+                                                @onclick="AddDepartmentAsync"
+                                                disabled="@isBusy">
+                                            + Thêm khoa
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Danh sách khoa -->
+                            <div class="dept-list custom-scroll flex-grow-1">
+                                @if (selectedBuilding.Departments.Count == 0)
+                                {
+                                    <div class="text-muted small text-center py-4">
+                                        Chưa có khoa/đơn vị nào được gán.
+                                    </div>
+                                }
+                                else
+                                {
+                                    @foreach (var dept in selectedBuilding.Departments)
+                                    {
+                                        <div class="dept-row">
+                                            <div class="text-truncate">
+                                                <div class="fw-semibold text-dark text-truncate" style="font-size: 13.5px;">
+                                                    @dept.DepartmentName
+                                                </div>
+                                                @if (!string.IsNullOrWhiteSpace(dept.OfficeLocation))
+                                                {
+                                                    <div class="text-muted" style="font-size: 12px;">@dept.OfficeLocation</div>
+                                                }
+                                            </div>
+                                            <button type="button"
+                                                    class="btn btn-soft-danger btn-xs rounded-pill px-3"
+                                                    @onclick="() => PromptDeleteDepartment(dept)"
+                                                    disabled="@isBusy">
+                                                Xóa
+                                            </button>
+                                        </div>
+                                    }
+                                }
+                            </div>
+                        </section>
+                    </div>
+
+                    <!-- 3. QUẢN LÝ PHÂN BỔ PHÒNG HỌC THEO TẦNG -->
+                    <div class="col-12">
+                        <section class="admin-card">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="step-badge">3</span>
+                                    <h6 class="fw-bold mb-0 text-dark">Phân bổ phòng học &amp; chức năng</h6>
+                                </div>
+                                <span class="count-pill">@selectedBuilding.Rooms.Count phòng</span>
+                            </div>
+
+                            <!-- Form thêm phòng mới -->
+                            <div class="soft-form-box mb-3">
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-6 col-md-1">
+                                        <label class="modern-label">Tầng</label>
+                                        <input type="number" min="1" max="20" class="form-control modern-input"
+                                               @bind="newRoom.FloorNumber" />
+                                    </div>
+                                    <div class="col-6 col-md-2">
+                                        <label class="modern-label">Mã phòng</label>
+                                        <input class="form-control modern-input" placeholder="VD: E4-101"
+                                               @bind="newRoom.RoomCode" />
+                                    </div>
+                                    <div class="col-12 col-md-3">
+                                        <label class="modern-label">Tên / Chức năng phòng</label>
+                                        <input class="form-control modern-input" placeholder="VD: Phòng Lab CSDL"
+                                               @bind="newRoom.RoomName" />
+                                    </div>
+                                    <div class="col-6 col-md-2">
+                                        <label class="modern-label">Loại phòng</label>
+                                        <select class="form-select modern-input" @bind="newRoom.RoomType">
+                                            <option value="Phòng học">Phòng học</option>
+                                            <option value="Giảng đường">Giảng đường</option>
+                                            <option value="Phòng Lab">Phòng Lab</option>
+                                            <option value="Văn phòng">Văn phòng</option>
+                                            <option value="Phòng ở học viên">Phòng ở học viên</option>
+                                            <option value="Khác">Khác</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-6 col-md-2">
+                                        <label class="modern-label">Sức chứa</label>
+                                        <input type="number" min="0" class="form-control modern-input"
+                                               placeholder="Số chỗ" @bind="newRoom.Capacity" />
+                                    </div>
+                                    <div class="col-12 col-md-2">
+                                        <button class="btn btn-success modern-btn w-100 fw-semibold"
+                                                @onclick="AddRoomAsync"
+                                                disabled="@isBusy">
+                                            + Thêm phòng
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Bảng danh sách phòng sắp xếp theo tầng -->
+                            @if (selectedBuilding.Rooms.Count == 0)
+                            {
+                                <div class="text-muted small text-center py-4">
+                                    Chưa có phòng nào được nhập cho tòa nhà này.
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="table-responsive border rounded-4 overflow-hidden">
+                                    <table class="table table-hover align-middle small mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="ps-3" style="width: 95px;">Tầng</th>
+                                                <th style="width: 120px;">Mã phòng</th>
+                                                <th>Tên phòng</th>
+                                                <th style="width: 150px;">Loại phòng</th>
+                                                <th style="width: 100px;">Sức chứa</th>
+                                                <th class="pe-3 text-end" style="width: 85px;"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var room in selectedBuilding.Rooms.OrderBy(r => r.FloorNumber).ThenBy(r => r.RoomCode))
+                                            {
+                                                <tr>
+                                                    <td class="ps-3">
+                                                        <span class="badge rounded-pill floor-badge px-2 py-1">Tầng @room.FloorNumber</span>
+                                                    </td>
+                                                    <td class="fw-semibold text-primary">@room.RoomCode</td>
+                                                    <td class="text-dark">@room.RoomName</td>
+                                                    <td>
+                                                        <span class="badge rounded-pill bg-light text-dark border px-2 py-1">
+                                                            @room.RoomType
+                                                        </span>
+                                                    </td>
+                                                    <td class="text-muted">
+                                                        @(room.Capacity.HasValue ? $"{room.Capacity} chỗ" : "—")
+                                                    </td>
+                                                    <td class="pe-3 text-end">
+                                                        <button type="button"
+                                                                class="btn btn-soft-danger btn-xs rounded-pill px-3"
+                                                                @onclick="() => PromptDeleteRoom(room)"
+                                                                disabled="@isBusy">
+                                                            Xóa
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            }
+                        </section>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+<!-- ==================== HỘP THOẠI XÁC NHẬN XÓA ==================== -->
+@if (showDeleteConfirm)
+{
+    <div class="modal fade show d-block confirm-modal-backdrop"
+         tabindex="-1"
+         @onclick="CancelDelete">
+        <div class="modal-dialog modal-dialog-centered" style="max-width: 430px;"
+             @onclick:stopPropagation="true">
+            <div class="modal-content confirm-modal-content p-4">
+                <div class="d-flex align-items-start gap-3 mb-3">
+                    <div class="confirm-danger-icon">!</div>
+                    <div>
+                        <h6 class="fw-bold text-dark mb-1">@confirmTitle</h6>
+                        <p class="text-muted small mb-0">@confirmMessage</p>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(confirmSubNote))
+                {
+                    <div class="confirm-warning-box small mb-3">
+                        @confirmSubNote
+                    </div>
+                }
+
+                <div class="d-flex justify-content-end gap-2 mt-2">
+                    <button type="button"
+                            class="btn btn-light border rounded-pill px-4 fw-semibold"
+                            @onclick="CancelDelete"
+                            disabled="@isBusy">
+                        Hủy
+                    </button>
+                    <button type="button"
+                            class="btn btn-danger rounded-pill px-4 fw-semibold"
+                            @onclick="ConfirmDeleteAsync"
+                            disabled="@isBusy">
+                        @(isBusy ? "Đang xóa..." : "Xác nhận xóa")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ==================== CSS ĐỒNG BỘ LOGO HỌC VIỆN ==================== -->
+<style>
+    .admin-shell {
+        min-height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
+        background: var(--surface-page, #F2F6FA);
+        border-radius: 22px;
+    }
+
+    .admin-topbar {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 14px 20px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-left: 4px solid var(--brand-blue, #0076BE);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
+    }
+
+    .brand-accent-bar {
+        width: 4px;
+        height: 34px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
+        flex-shrink: 0;
+    }
+
+    .admin-title {
+        color: var(--brand-blue-deep, #003A63);
+        letter-spacing: -0.015em;
+    }
+
+    .admin-subtitle {
+        font-size: 12px;
+        color: var(--text-muted, #698099);
+    }
+
+    .admin-pill-btn {
+        border-radius: 999px;
+        font-size: 13px;
+        padding: 7px 16px;
+    }
+
+    /* Thẻ nổi bo tròn */
+    .admin-card {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 18px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.06));
+    }
+
+    .admin-sidebar {
+        height: 78vh;
+        position: sticky;
+        top: calc(var(--topbar-height, 60px) + 14px);
+    }
+
+    .section-eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted, #698099);
+    }
+
+    .count-pill {
+        font-size: 11.5px;
+        font-weight: 700;
+        background: var(--brand-blue-soft, #EBF5FC);
+        color: var(--brand-blue-dark, #005A94);
+        padding: 2px 10px;
+        border-radius: 999px;
+    }
+
+    .step-badge {
+        width: 24px;
+        height: 24px;
+        border-radius: 8px;
+        background: var(--brand-blue-soft, #EBF5FC);
+        color: var(--brand-blue, #0076BE);
+        border: 1px solid var(--brand-blue-border, #B3D9F2);
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .id-pill {
+        font-size: 11px;
+        font-weight: 600;
+        background: #EDF4FA;
+        color: var(--text-secondary, #3D5670);
+        padding: 3px 10px;
+        border-radius: 999px;
+    }
+
+    .floor-badge {
+        background-color: var(--brand-blue-deep, #003A63);
+        color: #FFFFFF;
+        font-weight: 600;
+    }
+
+    /* Ô tìm kiếm */
+    .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+    .search-icon {
+        position: absolute;
+        left: 12px;
+        width: 16px;
+        height: 16px;
+        color: var(--text-muted, #698099);
+        pointer-events: none;
+    }
+
+    .search-input {
+        width: 100%;
+        padding: 9px 32px 9px 36px;
+        font-size: 13px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 12px;
+        background: var(--surface-subtle, #F7FAFD);
+        color: var(--text-primary, #0B2540);
+        outline: none;
+        transition: all 0.2s ease;
+    }
+
+        .search-input:focus {
+            background: #FFFFFF;
+            border-color: var(--brand-blue, #0076BE);
+            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+        }
+
+    .search-clear {
+        position: absolute;
+        right: 8px;
+        border: none;
+        background: var(--border-subtle, #DAE5F0);
+        color: var(--text-secondary, #3D5670);
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        font-size: 11px;
+        line-height: 1;
+        cursor: pointer;
+    }
+
+    /* Danh sách công trình bên trái */
+    .building-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        overflow-y: auto;
+        padding-right: 4px;
+    }
+
+    .building-item {
+        width: 100%;
+        text-align: left;
+        border: 1px solid transparent;
+        background: #FFFFFF;
+        padding: 8px 10px;
+        border-radius: 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        transition: all 0.16s ease;
+        cursor: pointer;
+    }
+
+        .building-item:hover {
+            background: var(--surface-subtle, #F7FAFD);
+            border-color: var(--border-subtle, #DAE5F0);
+        }
+
+        .building-item.active {
+            background: var(--brand-blue-soft, #EBF5FC);
+            border-color: var(--brand-blue-border, #B3D9F2);
+            box-shadow: 0 2px 8px rgba(0, 118, 190, 0.1);
+        }
+
+    .building-thumb {
+        width: 48px;
+        height: 38px;
+        object-fit: cover;
+        border-radius: 10px;
+        flex-shrink: 0;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+    }
+
+    .b-name {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--text-primary, #0B2540);
+    }
+
+    .building-item.active .b-name {
+        color: var(--brand-blue-dark, #005A94);
+    }
+
+    .b-code {
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #EDF4FA;
+        color: var(--text-secondary, #3D5670);
+        flex-shrink: 0;
+    }
+
+    .building-item.active .b-code {
+        background: var(--brand-blue, #0076BE);
+        color: #FFFFFF;
+    }
+
+    .b-meta {
+        font-size: 11.5px;
+        color: var(--text-muted, #698099);
+        margin-top: 2px;
+    }
+
+    /* Trạng thái chưa chọn */
+    .empty-state-card {
+        min-height: 55vh;
+    }
+
+    .empty-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 18px;
+        background: var(--brand-blue-soft, #EBF5FC);
+        border: 1px solid var(--brand-blue-border, #B3D9F2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 26px;
+    }
+
+    /* Ảnh xem trước & Form nhập liệu */
+    .preview-wrap {
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        background: var(--surface-subtle, #F7FAFD);
+    }
+
+    .preview-img {
+        width: 100%;
+        height: 195px;
+        object-fit: cover;
+        display: block;
+    }
+
+    .modern-label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary, #3D5670);
+        margin-bottom: 5px;
+    }
+
+    .modern-input {
+        border-radius: 12px;
+        border: 1px solid var(--border-strong, #C4D5E6);
+        font-size: 13px;
+        padding: 8px 12px;
+        background-color: #FFFFFF;
+        color: var(--text-primary, #0B2540);
+    }
+
+        .modern-input:focus {
+            border-color: var(--brand-blue, #0076BE);
+            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+        }
+
+    .modern-btn {
+        border-radius: 12px;
+        padding: 8px 14px;
+        font-size: 13px;
+    }
+
+    .btn-soft-danger {
+        background: var(--brand-red-soft, #FEF2F2);
+        color: var(--brand-red, #E01A24);
+        border: 1px solid var(--brand-red-border, #FECACA);
+        transition: all 0.16s ease;
+    }
+
+        .btn-soft-danger:hover {
+            background: var(--brand-red, #E01A24);
+            color: #FFFFFF;
+            border-color: var(--brand-red, #E01A24);
+        }
+
+    .btn-xs {
+        font-size: 12px;
+        font-weight: 600;
+        padding: 3px 10px;
+    }
+
+    .soft-form-box {
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 16px;
+        padding: 12px;
+    }
+
+    /* Danh sách khoa */
+    .dept-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        overflow-y: auto;
+        max-height: 295px;
+        padding-right: 4px;
+    }
+
+    .dept-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-left: 3px solid var(--brand-blue, #0076BE);
+        border-radius: 14px;
+        padding: 10px 12px;
+    }
+
+    /* Hộp thoại xác nhận xóa */
+    .confirm-modal-backdrop {
+        background-color: rgba(0, 32, 58, 0.48);
+        backdrop-filter: blur(4px);
+        z-index: 1060;
+    }
+
+    .confirm-modal-content {
+        border-radius: 24px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: 0 20px 45px rgba(0, 32, 58, 0.25);
+    }
+
+    .confirm-danger-icon {
+        width: 42px;
+        height: 42px;
+        border-radius: 14px;
+        background: var(--brand-red-soft, #FEF2F2);
+        color: var(--brand-red, #E01A24);
+        border: 1px solid var(--brand-red-border, #FECACA);
+        font-size: 20px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .confirm-warning-box {
+        background: #FFF7ED;
+        color: #9A3412;
+        border: 1px solid #FED7AA;
+        border-radius: 14px;
+        padding: 10px 12px;
+    }
+
+    /* Thanh cuộn mảnh gọn */
+    .custom-scroll::-webkit-scrollbar {
+        width: 5px;
+    }
+
+    .custom-scroll::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .custom-scroll::-webkit-scrollbar-thumb {
+        background: var(--border-strong, #C4D5E6);
+        border-radius: 999px;
+    }
+
+        .custom-scroll::-webkit-scrollbar-thumb:hover {
+            background: var(--text-muted, #698099);
+        }
+</style>
+
+@code {
+    private List<BuildingInfo> buildings = new();
+    private BuildingInfo? selectedBuilding;
+    private string searchKeyword = "";
+
+    private string newDeptName = "";
+    private string newDeptOffice = "";
+    private BuildingRoom newRoom = new() { FloorNumber = 1, RoomType = "Phòng học" };
+
+    private bool isBusy;
+    private string? statusMessage;
+    private bool isError;
+
+    // Trạng thái hộp thoại xác nhận xóa
+    private enum DeleteTargetType { None, Building, Department, Room }
+
+    private bool showDeleteConfirm;
+    private DeleteTargetType pendingDeleteType = DeleteTargetType.None;
+    private int? pendingDeleteItemId;
+    private string confirmTitle = "";
+    private string confirmMessage = "";
+    private string? confirmSubNote;
+
+    private static readonly string[] AllowedExtensions = { ".jpg", ".jpeg", ".png", ".webp" };
+    private const long MaxImageSizeBytes = 5 * 1024 * 1024; // 5 MB
+
+    private IEnumerable<BuildingInfo> FilteredBuildings => buildings.Where(b =>
+        string.IsNullOrWhiteSpace(searchKeyword)
+        || b.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+        || (b.Code?.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase) ?? false));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllBuildingsAsync();
+    }
+
+    private async Task LoadAllBuildingsAsync(string? keepSelectedId = null)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        buildings = await db.Buildings
+            .Include(b => b.Departments)
+            .Include(b => b.Rooms)
+            .OrderBy(b => b.Name)
+            .ToListAsync();
+
+        var targetId = keepSelectedId ?? selectedBuilding?.FeatureId;
+        if (!string.IsNullOrEmpty(targetId))
+        {
+            selectedBuilding = buildings.FirstOrDefault(b => b.FeatureId == targetId);
+        }
+    }
+
+    private async Task SelectBuildingAsync(string featureId)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        selectedBuilding = await db.Buildings
+            .Include(b => b.Departments)
+            .Include(b => b.Rooms)
+            .FirstOrDefaultAsync(b => b.FeatureId == featureId);
+
+        newRoom = new BuildingRoom { FloorNumber = 1, RoomType = "Phòng học" };
+    }
+
+    // ==================== HỘP THOẠI XÁC NHẬN XÓA ====================
+    private void PromptDeleteBuilding()
+    {
+        if (selectedBuilding is null) return;
+
+        pendingDeleteType = DeleteTargetType.Building;
+        pendingDeleteItemId = null;
+        confirmTitle = $"Xóa công trình \"{selectedBuilding.Name}\"?";
+        confirmMessage = "Hành động này sẽ xóa vĩnh viễn công trình khỏi SQL Server và không thể hoàn tác.";
+        confirmSubNote = $"Sẽ xóa kèm ảnh đại diện, {selectedBuilding.Departments.Count} khoa/đơn vị và {selectedBuilding.Rooms.Count} phòng học trực thuộc.";
+        showDeleteConfirm = true;
+    }
+
+    private void PromptDeleteDepartment(BuildingDepartment dept)
+    {
+        pendingDeleteType = DeleteTargetType.Department;
+        pendingDeleteItemId = dept.Id;
+        confirmTitle = "Xóa khoa / đơn vị?";
+        confirmMessage = $"Bạn có chắc chắn muốn xóa \"{dept.DepartmentName}\" khỏi {selectedBuilding?.Name}?";
+        confirmSubNote = null;
+        showDeleteConfirm = true;
+    }
+
+    private void PromptDeleteRoom(BuildingRoom room)
+    {
+        pendingDeleteType = DeleteTargetType.Room;
+        pendingDeleteItemId = room.Id;
+        confirmTitle = $"Xóa phòng {room.RoomCode}?";
+        confirmMessage = $"Bạn có chắc chắn muốn xóa phòng \"{room.RoomName}\" (Tầng {room.FloorNumber}) khỏi danh sách?";
+        confirmSubNote = null;
+        showDeleteConfirm = true;
+    }
+
+    private void CancelDelete()
+    {
+        if (isBusy) return;
+        showDeleteConfirm = false;
+        pendingDeleteType = DeleteTargetType.None;
+        pendingDeleteItemId = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        switch (pendingDeleteType)
+        {
+            case DeleteTargetType.Building:
+                await DeleteSelectedBuildingAsync();
+                break;
+
+            case DeleteTargetType.Department when pendingDeleteItemId.HasValue:
+                isBusy = true;
+                try
+                {
+                    await DeleteDepartmentAsync(pendingDeleteItemId.Value);
+                    ShowMessage("Đã xóa khoa/đơn vị khỏi SQL Server.");
+                }
+                finally
+                {
+                    isBusy = false;
+                }
+                break;
+
+            case DeleteTargetType.Room when pendingDeleteItemId.HasValue:
+                isBusy = true;
+                try
+                {
+                    await DeleteRoomAsync(pendingDeleteItemId.Value);
+                    ShowMessage("Đã xóa phòng học khỏi SQL Server.");
+                }
+                finally
+                {
+                    isBusy = false;
+                }
+                break;
+        }
+
+        showDeleteConfirm = false;
+        pendingDeleteType = DeleteTargetType.None;
+        pendingDeleteItemId = null;
+    }
+
+    // Ghi đè đồng bộ bảng Buildings theo wwwroot/data/campus-smart-map.json mới nhất
+    // (Cập nhật tên/mã/mô tả + Xóa mục thừa cũ + Giữ nguyên ảnh, khoa và phòng đã nhập)
+    private async Task SyncFromGeoJsonAsync()
+    {
+        isBusy = true;
+        try
+        {
+            var jsonPath = Path.Combine(Env.WebRootPath, "data", "campus-smart-map.json");
+            if (!File.Exists(jsonPath))
+            {
+                ShowMessage("Không tìm thấy file wwwroot/data/campus-smart-map.json", true);
+                return;
+            }
+
+            await using var stream = File.OpenRead(jsonPath);
+            using var doc = await JsonDocument.ParseAsync(stream);
+
+            var jsonBuildings = new Dictionary<string, BuildingInfo>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var feature in doc.RootElement.GetProperty("features").EnumerateArray())
+            {
+                if (!feature.TryGetProperty("properties", out var props)) continue;
+
+                var category = props.TryGetProperty("category", out var c) ? c.GetString() : "";
+                if (category is not ("building" or "yard" or "water" or "gate")) continue;
+
+                // Bỏ qua các ô sân phụ đã đặt isRoutable = false
+                var isRoutable = props.TryGetProperty("isRoutable", out var r) && r.ValueKind == JsonValueKind.True;
+                if (!isRoutable) continue;
+
+                var id = props.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(id)) continue;
+
+                jsonBuildings[id] = new BuildingInfo
+                {
+                    FeatureId = id,
+                    Name = props.TryGetProperty("name", out var n) ? n.GetString() ?? id : id,
+                    Code = props.TryGetProperty("code", out var cd) ? cd.GetString() : null,
+                    Unit = props.TryGetProperty("unit", out var u) ? u.GetString() : null,
+                    Description = props.TryGetProperty("description", out var d) ? d.GetString() : null,
+                    ImageUrl = "/images/buildings/default.jpg"
+                };
+            }
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var dbBuildings = await db.Buildings.ToListAsync();
+            var dbMap = dbBuildings.ToDictionary(b => b.FeatureId, StringComparer.OrdinalIgnoreCase);
+
+            int added = 0, updated = 0, deleted = 0;
+
+            // Thêm mới hoặc ghi đè thông tin từ JSON mới lên DB
+            foreach (var (id, incoming) in jsonBuildings)
+            {
+                if (dbMap.TryGetValue(id, out var existing))
+                {
+                    existing.Name = incoming.Name;
+                    existing.Code = incoming.Code;
+                    existing.Unit = incoming.Unit; // Tự về null vì JSON mới đã bỏ phân khu
+                    existing.Description = incoming.Description;
+                    existing.UpdatedAt = DateTime.Now;
+                    updated++;
+                }
+                else
+                {
+                    db.Buildings.Add(incoming);
+                    added++;
+                }
+            }
+
+            // Xóa các bản ghi cũ trong SQL Server không còn trong JSON mới
+            foreach (var oldItem in dbBuildings)
+            {
+                if (!jsonBuildings.ContainsKey(oldItem.FeatureId))
+                {
+                    TryDeleteOldImage(oldItem.ImageUrl);
+                    db.Buildings.Remove(oldItem);
+                    deleted++;
+                }
+            }
+
+            await db.SaveChangesAsync();
+
+            if (selectedBuilding is not null && !jsonBuildings.ContainsKey(selectedBuilding.FeatureId))
+            {
+                selectedBuilding = null;
+            }
+
+            await LoadAllBuildingsAsync();
+            ShowMessage($"Đã ghi đè đồng bộ từ JSON: thêm {added}, cập nhật {updated}, xóa {deleted} mục cũ.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi đồng bộ JSON: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    // Upload ảnh vào wwwroot/images/buildings và lưu đường dẫn vào SQL Server
+    private async Task HandleImageUploadAsync(InputFileChangeEventArgs e)
+    {
+        if (selectedBuilding is null) return;
+
+        var file = e.File;
+        var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+        if (!AllowedExtensions.Contains(ext))
+        {
+            ShowMessage("Chỉ chấp nhận ảnh định dạng .jpg, .jpeg, .png hoặc .webp.", true);
+            return;
+        }
+
+        if (file.Size > MaxImageSizeBytes)
+        {
+            ShowMessage("Dung lượng ảnh vượt quá giới hạn 5MB.", true);
+            return;
+        }
+
+        isBusy = true;
+        try
+        {
+            var folderPath = Path.Combine(Env.WebRootPath, "images", "buildings");
+            Directory.CreateDirectory(folderPath);
+
+            var safeFileName = $"{selectedBuilding.FeatureId}-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}{ext}";
+            var fullPath = Path.Combine(folderPath, safeFileName);
+
+            await using var fs = new FileStream(fullPath, FileMode.Create);
+            await file.OpenReadStream(MaxImageSizeBytes).CopyToAsync(fs);
+
+            var newUrl = $"/images/buildings/{safeFileName}";
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var entity = await db.Buildings.FindAsync(selectedBuilding.FeatureId);
+            if (entity is not null)
+            {
+                TryDeleteOldImage(entity.ImageUrl);
+                entity.ImageUrl = newUrl;
+                entity.UpdatedAt = DateTime.Now;
+                await db.SaveChangesAsync();
+            }
+
+            await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+            ShowMessage($"Đã upload ảnh mới cho {selectedBuilding.Name}.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi upload ảnh: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task SaveBuildingInfoAsync()
+    {
+        if (selectedBuilding is null) return;
+        isBusy = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var entity = await db.Buildings.FindAsync(selectedBuilding.FeatureId);
+            if (entity is not null)
+            {
+                entity.Name = selectedBuilding.Name.Trim();
+                entity.Code = selectedBuilding.Code?.Trim();
+                entity.Description = selectedBuilding.Description?.Trim();
+                entity.UpdatedAt = DateTime.Now;
+                await db.SaveChangesAsync();
+            }
+
+            await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+            ShowMessage("Đã lưu thông tin tòa nhà.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi lưu thông tin: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task DeleteSelectedBuildingAsync()
+    {
+        if (selectedBuilding is null) return;
+        isBusy = true;
+        try
+        {
+            var deletedName = selectedBuilding.Name;
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var entity = await db.Buildings.FindAsync(selectedBuilding.FeatureId);
+            if (entity is not null)
+            {
+                TryDeleteOldImage(entity.ImageUrl);
+                db.Buildings.Remove(entity);
+                await db.SaveChangesAsync();
+            }
+
+            selectedBuilding = null;
+            await LoadAllBuildingsAsync();
+            ShowMessage($"Đã xóa '{deletedName}' khỏi SQL Server.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi xóa công trình: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task AddDepartmentAsync()
+    {
+        if (selectedBuilding is null || string.IsNullOrWhiteSpace(newDeptName)) return;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.Departments.Add(new BuildingDepartment
+        {
+            FeatureId = selectedBuilding.FeatureId,
+            DepartmentName = newDeptName.Trim(),
+            OfficeLocation = string.IsNullOrWhiteSpace(newDeptOffice) ? null : newDeptOffice.Trim()
+        });
+        await db.SaveChangesAsync();
+
+        newDeptName = "";
+        newDeptOffice = "";
+        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        ShowMessage("Đã thêm khoa/đơn vị trực thuộc.");
+    }
+
+    private async Task DeleteDepartmentAsync(int deptId)
+    {
+        if (selectedBuilding is null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var dept = await db.Departments.FindAsync(deptId);
+        if (dept is not null)
+        {
+            db.Departments.Remove(dept);
+            await db.SaveChangesAsync();
+        }
+        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+    }
+
+    private async Task AddRoomAsync()
+    {
+        if (selectedBuilding is null) return;
+        if (string.IsNullOrWhiteSpace(newRoom.RoomCode) || string.IsNullOrWhiteSpace(newRoom.RoomName))
+        {
+            ShowMessage("Vui lòng nhập đầy đủ Mã phòng và Tên phòng.", true);
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var roomCode = newRoom.RoomCode.Trim().ToUpperInvariant();
+
+        var exists = await db.Rooms.AnyAsync(r =>
+            r.FeatureId == selectedBuilding.FeatureId && r.RoomCode == roomCode);
+        if (exists)
+        {
+            ShowMessage($"Mã phòng '{roomCode}' đã tồn tại trong tòa {selectedBuilding.Name}.", true);
+            return;
+        }
+
+        db.Rooms.Add(new BuildingRoom
+        {
+            FeatureId = selectedBuilding.FeatureId,
+            FloorNumber = newRoom.FloorNumber,
+            RoomCode = roomCode,
+            RoomName = newRoom.RoomName.Trim(),
+            RoomType = newRoom.RoomType,
+            Capacity = newRoom.Capacity
+        });
+        await db.SaveChangesAsync();
+
+        var currentFloor = newRoom.FloorNumber;
+        newRoom = new BuildingRoom { FloorNumber = currentFloor, RoomType = newRoom.RoomType };
+        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        ShowMessage($"Đã thêm phòng {roomCode} vào SQL Server.");
+    }
+
+    private async Task DeleteRoomAsync(int roomId)
+    {
+        if (selectedBuilding is null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var room = await db.Rooms.FindAsync(roomId);
+        if (room is not null)
+        {
+            db.Rooms.Remove(room);
+            await db.SaveChangesAsync();
+        }
+        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+    }
+
+    private void TryDeleteOldImage(string? oldUrl)
+    {
+        if (string.IsNullOrWhiteSpace(oldUrl) || oldUrl.EndsWith("default.jpg", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
+        {
+            var relative = oldUrl.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+            var fullPath = Path.Combine(Env.WebRootPath, relative);
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+        }
+        catch { }
+    }
+
+    private void ShowMessage(string msg, bool error = false)
+    {
+        statusMessage = msg;
+        isError = error;
+    }
+}

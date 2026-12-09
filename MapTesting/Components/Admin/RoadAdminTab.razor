@@ -1,0 +1,456 @@
+@using System.Text.Json
+@using MapTesting.Algorithm
+@using MapTesting.Models
+@using MapTesting.Services
+@inject IJSRuntime JS
+@inject IWebHostEnvironment Env
+@inject IRoadStatusService RoadStatusService
+@inject IShortestPathAlgorithm ShortestPathAlgorithm
+@implements IAsyncDisposable
+
+<!-- ==================== THANH TÁC VỤ TAB TUYẾN ĐƯỜNG ==================== -->
+<div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="admin-subtitle">
+        Đánh dấu các đoạn đường hỏng hoặc đang sửa chữa — lưu để tự động cập nhật bản đồ và thuật toán tìm đường
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <button class="btn btn-soft-danger admin-pill-btn fw-semibold"
+                @onclick="ClearAllDraftBlocksAsync"
+                disabled="@(draftBlockedRoads.Count == 0 || isBusy)">
+            Mở tất cả
+        </button>
+        <button class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+                @onclick="SaveChangesAsync"
+                disabled="@(!hasUnsavedChanges || isBusy)">
+            💾 Lưu thay đổi
+        </button>
+    </div>
+</div>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert @(isError ? "alert-danger" : "alert-success") alert-dismissible fade show rounded-4 border-0 shadow-sm py-2 px-3 small mb-3">
+            @statusMessage
+            <button type="button" class="btn-close py-2" @onclick="() => statusMessage = null"></button>
+        </div>
+    }
+
+    @if (hasUnsavedChanges)
+    {
+        <div class="unsaved-bar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <span>⚠ Bạn có thay đổi chưa lưu. Người dùng chỉ thấy cập nhật sau khi bạn bấm <strong>Lưu thay đổi</strong>.</span>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-warning rounded-pill px-3 fw-semibold" @onclick="SaveChangesAsync" disabled="@isBusy">Lưu ngay</button>
+                <button type="button" class="btn btn-sm btn-light border rounded-pill px-3" @onclick="DiscardChangesAsync" disabled="@isBusy">Hủy thay đổi</button>
+            </div>
+        </div>
+    }
+
+    <div class="roads-workspace d-flex gap-3">
+        <!-- ==================== DANH SÁCH ĐƯỜNG ==================== -->
+        <aside class="admin-card roads-sidebar d-flex flex-column gap-2">
+            <div class="segmented-tabs">
+                <button type="button" class="segmented-tab @(!showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = false">
+                    Tất cả <span class="tab-count">@graphEdges.Count</span>
+                </button>
+                <button type="button" class="segmented-tab @(showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = true">
+                    Đang hỏng / sửa <span class="tab-count">@draftBlockedRoads.Count</span>
+                </button>
+            </div>
+
+            <div class="search-box">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input class="search-input" placeholder="Tìm tên đường, mã, lý do..." @bind="searchKeyword" @bind:event="oninput" />
+                @if (!string.IsNullOrWhiteSpace(searchKeyword))
+                {
+                    <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchKeyword = ""'>✕</button>
+                }
+            </div>
+
+            <div class="road-list custom-scroll flex-grow-1">
+                @foreach (var edge in FilteredEdges)
+                {
+                    var isBlocked = draftBlockedRoads.TryGetValue(edge.Id, out var draft);
+                    <div class="road-card @(isBlocked ? "blocked" : "")">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="text-truncate">
+                                <div class="road-name text-truncate">@edge.Name</div>
+                                <div class="road-meta">@edge.Id • @edge.Weight m • @GetRoadAccessBadge(edge)</div>
+                            </div>
+                            <div class="d-flex gap-1 flex-shrink-0">
+                                <button type="button" class="btn btn-light border btn-xs rounded-pill" title="Xem trên bản đồ"
+                                        @onclick="() => FlyToRoadAsync(edge.Id)">📍</button>
+                                <button type="button"
+                                        class="btn btn-xs rounded-pill px-3 @(isBlocked ? "btn-light border" : "btn-soft-danger")"
+                                        @onclick="() => ToggleRoadAsync(edge.Id)">
+                                    @(isBlocked ? "Mở lại" : "Đánh dấu")
+                                </button>
+                            </div>
+                        </div>
+
+                        @if (isBlocked && draft is not null)
+                        {
+                            <div class="road-editor mt-2">
+                                <select class="form-select modern-input mb-2"
+                                        @bind="draft.StatusType"
+                                        @bind:after="OnDraftMetadataChangedAsync">
+                                    <option value="maintenance">🚧 Đang sửa chữa</option>
+                                    <option value="damaged">⚠️ Đường hỏng</option>
+                                    <option value="closed">⛔ Tạm cấm đường</option>
+                                </select>
+                                <input class="form-control modern-input"
+                                       placeholder="Ghi chú lý do (VD: Đào cống, sạt lở mặt đường...)"
+                                       @bind="draft.Reason"
+                                       @bind:event="onchange"
+                                       @bind:after="OnDraftMetadataChangedAsync" />
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (!FilteredEdges.Any())
+                {
+                    <div class="text-center text-muted small py-4">Không có đoạn đường phù hợp.</div>
+                }
+            </div>
+        </aside>
+
+        <!-- ==================== BẢN ĐỒ ==================== -->
+        <main class="campus-map-wrap position-relative flex-grow-1">
+            <div id="maplibre-admin-roads" class="w-100 h-100"></div>
+
+            <div class="map-pick-banner">
+                🚧 Bấm trực tiếp vào đoạn đường trên bản đồ để đánh dấu hỏng / sửa hoặc mở lại
+            </div>
+
+            <div class="map-controls-stack">
+                <button type="button" class="map-ctrl-pill @(is3D ? "active" : "")" title="Chuyển chế độ 2D / 3D" @onclick="Toggle3DAsync">
+                    <span>@(is3D ? "3D" : "2D")</span>
+                </button>
+                <div class="map-ctrl-group">
+                    <button type="button" class="map-ctrl-btn" title="Xoay trái 45°" @onclick="() => RotateMapAsync(-45)">↺</button>
+                    <button type="button" class="map-ctrl-btn fw-bold" title="Đặt lại góc nhìn" @onclick="ResetViewAsync">N</button>
+                    <button type="button" class="map-ctrl-btn" title="Xoay phải 45°" @onclick="() => RotateMapAsync(45)">↻</button>
+                </div>
+                <div class="map-ctrl-group">
+                    <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Phóng to" @onclick="() => ZoomMapAsync(0.8)">+</button>
+                    <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Thu nhỏ" @onclick="() => ZoomMapAsync(-0.8)">−</button>
+                </div>
+            </div>
+
+            <div class="map-legend">
+                <div class="legend-item"><span class="legend-line legend-normal"></span> Đường bình thường</div>
+                <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường hỏng / đang sửa</div>
+            </div>
+        </main>
+    </div>
+
+<style>
+    .admin-shell {
+        min-height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
+        background: var(--surface-page, #F2F6FA);
+        border-radius: 22px;
+    }
+
+    .admin-topbar {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 14px 20px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-left: 4px solid var(--brand-blue, #0076BE);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
+    }
+
+    .brand-accent-bar {
+        width: 4px;
+        height: 34px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
+        flex-shrink: 0;
+    }
+
+    .admin-title { color: var(--brand-blue-deep, #003A63); letter-spacing: -0.015em; }
+    .admin-subtitle { font-size: 12px; color: var(--text-muted, #698099); }
+    .admin-pill-btn { border-radius: 999px; font-size: 13px; padding: 7px 16px; }
+
+    .admin-card {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 16px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.06));
+    }
+
+    .unsaved-bar {
+        background: #FFFBEB;
+        border: 1px solid #FDE68A;
+        color: #92400E;
+        border-radius: 14px;
+        padding: 8px 14px;
+        font-size: 13px;
+    }
+
+    .roads-workspace { height: 72vh; min-height: 520px; }
+    .roads-sidebar { width: 400px; min-width: 340px; }
+
+    .segmented-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #E9F2F9; padding: 4px; border-radius: 14px; gap: 4px; }
+    .segmented-tab { border: none; background: transparent; color: var(--text-secondary, #3D5670); font-size: 12.5px; font-weight: 600; padding: 7px 8px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+    .segmented-tab.active { background: #FFFFFF; color: var(--brand-blue, #0076BE); box-shadow: 0 2px 8px rgba(0, 58, 99, 0.1); }
+    .tab-count { font-size: 11px; background: #D6E6F4; color: var(--text-secondary, #3D5670); padding: 1px 7px; border-radius: 999px; }
+
+    .search-box { position: relative; display: flex; align-items: center; }
+    .search-icon { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--text-muted, #698099); pointer-events: none; }
+    .search-input { width: 100%; padding: 9px 32px 9px 36px; font-size: 13px; border: 1px solid var(--border-subtle, #DAE5F0); border-radius: 12px; background: var(--surface-subtle, #F7FAFD); outline: none; }
+    .search-input:focus { background: #FFFFFF; border-color: var(--brand-blue, #0076BE); box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16); }
+    .search-clear { position: absolute; right: 8px; border: none; background: var(--border-subtle, #DAE5F0); width: 20px; height: 20px; border-radius: 50%; font-size: 11px; line-height: 1; cursor: pointer; }
+
+    .road-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding-right: 4px; min-height: 120px; }
+    .road-card { border: 1px solid var(--border-subtle, #DAE5F0); background: #FFFFFF; border-radius: 14px; padding: 9px 11px; }
+    .road-card.blocked { background: var(--brand-red-soft, #FEF2F2); border-color: var(--brand-red-border, #FECACA); border-left: 3px solid var(--brand-red, #E01A24); }
+    .road-name { font-size: 13px; font-weight: 600; color: var(--text-primary, #0B2540); }
+    .road-meta { font-size: 11px; color: var(--text-muted, #698099); }
+
+    .modern-input { border-radius: 12px; border: 1px solid var(--border-strong, #C4D5E6); font-size: 13px; padding: 7px 10px; background-color: #FFFFFF; }
+    .modern-input:focus { border-color: var(--brand-blue, #0076BE); box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16); }
+
+    .btn-soft-danger { background: var(--brand-red-soft, #FEF2F2); color: var(--brand-red, #E01A24); border: 1px solid var(--brand-red-border, #FECACA); transition: all 0.16s ease; }
+    .btn-soft-danger:hover:not(:disabled) { background: var(--brand-red, #E01A24); color: #FFFFFF; border-color: var(--brand-red, #E01A24); }
+    .btn-xs { font-size: 12px; font-weight: 600; padding: 3px 10px; }
+
+    .campus-map-wrap { min-height: 480px; border-radius: 20px; overflow: hidden; border: 1px solid var(--border-subtle, #DAE5F0); box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.08)); background: #DCE7F2; }
+
+    .map-pick-banner { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 12; padding: 7px 16px; border-radius: 999px; background: rgba(185, 19, 28, 0.94); color: #FFFFFF; font-size: 12px; box-shadow: 0 8px 22px rgba(185, 19, 28, 0.32); max-width: calc(100% - 24px); pointer-events: none; }
+
+    .map-legend { position: absolute; bottom: 16px; left: 16px; z-index: 10; background: rgba(255, 255, 255, 0.94); border: 1px solid rgba(218, 229, 240, 0.95); padding: 8px 14px; border-radius: 14px; font-size: 12px; box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14)); }
+    .legend-item { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+    .legend-line { width: 22px; height: 0; display: inline-block; flex-shrink: 0; }
+    .legend-line.legend-normal { border-top: 3px solid #64748b; }
+    .legend-line.legend-blocked { border-top: 3.5px dashed #DC2626; box-shadow: 0 0 0 2px #FEF08A; }
+
+    .map-controls-stack { position: absolute; bottom: 16px; right: 16px; z-index: 10; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+    .map-ctrl-pill { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid rgba(218, 229, 240, 0.95); color: var(--brand-blue-deep, #003A63); font-size: 12.5px; font-weight: 600; padding: 7px 14px; border-radius: 999px; box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14)); transition: all 0.18s ease; }
+    .map-ctrl-pill:hover { background: #FFFFFF; border-color: var(--brand-blue-border, #B3D9F2); color: var(--brand-blue, #0076BE); transform: translateY(-1px); }
+    .map-ctrl-pill.active { background: var(--brand-blue, #0076BE); border-color: var(--brand-blue, #0076BE); color: #FFFFFF; }
+    .map-ctrl-group { display: inline-flex; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid rgba(218, 229, 240, 0.95); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14)); }
+    .map-ctrl-btn { border: none; background: transparent; color: var(--brand-blue-deep, #003A63); min-width: 36px; height: 34px; font-size: 13px; transition: background 0.15s ease, color 0.15s ease; }
+    .map-ctrl-btn:hover { background: var(--brand-blue-soft, #EBF5FC); color: var(--brand-blue, #0076BE); }
+    .map-ctrl-btn + .map-ctrl-btn { border-left: 1px solid var(--border-subtle, #DAE5F0); }
+
+    .custom-scroll::-webkit-scrollbar { width: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: var(--border-strong, #C4D5E6); border-radius: 999px; }
+
+    @@media (max-width: 991.98px) {
+        .roads-workspace { flex-direction: column; height: auto; }
+        .roads-sidebar { width: 100%; min-width: 0; max-height: 460px; }
+        .campus-map-wrap { height: 60vh; }
+    }
+</style>
+
+@code {
+    private const string MapElementId = "maplibre-admin-roads";
+
+    private DotNetObjectReference<RoadAdminTab>? dotNetRef;
+    private List<GraphEdgeDto> graphEdges = new();
+    private readonly Dictionary<string, RoadStatusRecord> draftBlockedRoads = new(StringComparer.OrdinalIgnoreCase);
+
+    private string searchKeyword = "";
+    private bool showOnlyBlocked;
+    private bool hasUnsavedChanges;
+    private bool isBusy;
+    private bool isDisposed;
+    private bool is3D = true;
+    private string? statusMessage;
+    private bool isError;
+
+    private IEnumerable<GraphEdgeDto> FilteredEdges => graphEdges
+        .Where(e => !showOnlyBlocked || draftBlockedRoads.ContainsKey(e.Id))
+        .Where(e => string.IsNullOrWhiteSpace(searchKeyword)
+            || e.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+            || e.Id.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+            || (draftBlockedRoads.TryGetValue(e.Id, out var d)
+                && (d.Reason?.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase) ?? false)))
+        .OrderBy(e => e.Name)
+        .ThenBy(e => e.Id);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadGraphAsync();
+        await ReloadDraftFromServiceAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        dotNetRef = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("campusMapLibre.init", MapElementId, dotNetRef);
+        await JS.InvokeVoidAsync("campusMapLibre.setRoadPickMode", true);
+        await SyncMapAsync();
+    }
+
+    private async Task LoadGraphAsync()
+    {
+        try
+        {
+            var filePath = Path.Combine(Env.WebRootPath, "data", "campus-smart-map.json");
+            if (!File.Exists(filePath))
+            {
+                ShowMessage("Không tìm thấy file wwwroot/data/campus-smart-map.json", true);
+                return;
+            }
+
+            await using var stream = File.OpenRead(filePath);
+            var root = await JsonSerializer.DeserializeAsync<MapJsonRoot>(stream, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+            graphEdges = root?.RoutingGraph?.Edges ?? new();
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi đọc JSON: {ex.Message}", true);
+        }
+    }
+
+    private async Task ReloadDraftFromServiceAsync()
+    {
+        var saved = await RoadStatusService.GetBlockedRoadsAsync();
+        draftBlockedRoads.Clear();
+        foreach (var r in saved)
+        {
+            draftBlockedRoads[r.RoadId] = r.Clone();
+        }
+        hasUnsavedChanges = false;
+    }
+
+    private async Task SyncMapAsync()
+    {
+        try
+        {
+            var payload = draftBlockedRoads.Values
+                .Select(r => new BlockedRoadMapPayload(r.RoadId, r.StatusType, r.GetStatusLabel(), r.Reason))
+                .ToArray();
+            await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    [JSInvokable]
+    public async Task OnRoadClicked(string roadId)
+    {
+        if (isDisposed || string.IsNullOrWhiteSpace(roadId)) return;
+        await ToggleRoadAsync(roadId);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ToggleRoadAsync(string roadId)
+    {
+        if (!graphEdges.Any(e => e.Id == roadId)) return;
+
+        if (!draftBlockedRoads.Remove(roadId))
+        {
+            draftBlockedRoads[roadId] = new RoadStatusRecord { RoadId = roadId, StatusType = "maintenance" };
+        }
+
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task OnDraftMetadataChangedAsync()
+    {
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task ClearAllDraftBlocksAsync()
+    {
+        draftBlockedRoads.Clear();
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task SaveChangesAsync()
+    {
+        isBusy = true;
+        try
+        {
+            await RoadStatusService.SaveBlockedRoadsAsync(draftBlockedRoads.Values);
+            hasUnsavedChanges = false;
+            ShowMessage($"Đã lưu {draftBlockedRoads.Count} đoạn đường hỏng/đang sửa. Bản đồ và thuật toán tìm đường của người dùng đã được cập nhật.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi lưu dữ liệu: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task DiscardChangesAsync()
+    {
+        await ReloadDraftFromServiceAsync();
+        await SyncMapAsync();
+    }
+
+    private async Task Toggle3DAsync()
+    {
+        is3D = !is3D;
+        await JS.InvokeVoidAsync("campusMapLibre.setPitch", is3D ? 55 : 0);
+    }
+
+    private async Task ResetViewAsync()
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.resetView", is3D);
+    }
+
+    private async Task RotateMapAsync(double deltaDeg)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.rotateBy", deltaDeg);
+    }
+
+    private async Task ZoomMapAsync(double deltaZoom)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.zoomBy", deltaZoom);
+    }
+
+    private async Task FlyToRoadAsync(string roadId)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.flyToRoad", roadId);
+    }
+
+    private string GetRoadAccessBadge(GraphEdgeDto edge)
+    {
+        if (ShortestPathAlgorithm.IsEdgeAllowedForMode(edge, "car")) return "Ô tô/Xe máy/Đi bộ";
+        if (ShortestPathAlgorithm.IsEdgeAllowedForMode(edge, "motorbike")) return "Xe máy/Đi bộ";
+        return "Chỉ đi bộ";
+    }
+
+    private void ShowMessage(string msg, bool error = false)
+    {
+        statusMessage = msg;
+        isError = error;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        try
+        {
+            await JS.InvokeVoidAsync("campusMapLibre.dispose", MapElementId);
+        }
+        catch { }
+
+        dotNetRef?.Dispose();
+    }
+
+    private class MapJsonRoot
+    {
+        public RoutingGraphDto? RoutingGraph { get; set; }
+    }
+}

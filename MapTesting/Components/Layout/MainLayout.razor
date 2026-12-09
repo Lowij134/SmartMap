@@ -1,0 +1,82 @@
+﻿@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <input type="checkbox" id="nav-drawer-toggle" class="nav-drawer-checkbox" aria-label="Bật hoặc ẩn thanh điều hướng" />
+
+    <header class="app-topbar">
+        <div class="topbar-left">
+            <label for="nav-drawer-toggle"
+                   class="menu-toggle-btn"
+                   role="button"
+                   tabindex="0"
+                   title="Hiện / Ẩn menu điều hướng"
+                   aria-controls="main-nav-drawer">
+                <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="4" y1="7" x2="20" y2="7"></line>
+                    <line x1="4" y1="12" x2="20" y2="12"></line>
+                    <line x1="4" y1="17" x2="20" y2="17"></line>
+                </svg>
+                <span class="menu-toggle-text">Menu</span>
+            </label>
+
+            <a class="topbar-brand" href="">
+                <span class="topbar-logo-wrap">
+                    <img src="/images/logo-hoc-vien.png"
+                         alt="Logo Học viện Kỹ thuật và Công nghệ An ninh"
+                         class="topbar-logo" />
+                </span>
+                <span class="topbar-brand-copy">
+                    <span class="topbar-brand-name">HỌC VIỆN KỸ THUẬT VÀ CÔNG NGHỆ AN NINH</span>
+                    <span class="topbar-brand-short">HV KỸ THUẬT &amp; CN AN NINH</span>
+                    <span class="topbar-brand-sub">SmartMap • Bản đồ số khuôn viên</span>
+                </span>
+            </a>
+        </div>
+
+        <nav class="topbar-nav" aria-label="Điều hướng nhanh">
+            <NavLink class="topbar-nav-link" href="" Match="NavLinkMatch.All">
+                <svg class="topbar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
+                    <line x1="9" y1="3" x2="9" y2="18"></line>
+                    <line x1="15" y1="6" x2="15" y2="21"></line>
+                </svg>
+                <span>Bản đồ</span>
+            </NavLink>
+
+            <NavLink class="topbar-nav-link" href="admin">
+                <svg class="topbar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
+                    <path d="M9 22v-4h6v4"></path>
+                    <path d="M8 6h.01"></path>
+                    <path d="M16 6h.01"></path>
+                    <path d="M12 6h.01"></path>
+                    <path d="M12 10h.01"></path>
+                    <path d="M12 14h.01"></path>
+                    <path d="M16 10h.01"></path>
+                    <path d="M16 14h.01"></path>
+                    <path d="M8 10h.01"></path>
+                    <path d="M8 14h.01"></path>
+                </svg>
+                <span>Quản trị</span>
+            </NavLink>
+        </nav>
+    </header>
+
+    <label for="nav-drawer-toggle" class="nav-backdrop" aria-hidden="true"></label>
+
+    <aside id="main-nav-drawer" class="nav-drawer" aria-label="Thanh điều hướng">
+        <NavMenu />
+    </aside>
+
+    <main class="app-main">
+        <article class="app-content">
+            @Body
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>

@@ -1,0 +1,157 @@
+@page "/admin"
+@page "/adminbuilding"
+@page "/adminroads"
+@rendermode InteractiveServer
+@using MapTesting.Components.Admin
+@inject NavigationManager Nav
+
+<PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
+
+<div class="admin-shell p-3">
+    <!-- ==================== THANH TIÊU ĐỀ & CHUYỂN TAB QUẢN TRỊ ==================== -->
+    <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+        <div class="d-flex align-items-center gap-3">
+            <span class="brand-accent-bar" aria-hidden="true"></span>
+            <div>
+                <h5 class="fw-bold mb-0 admin-title">Quản trị Hệ thống</h5>
+                <div class="admin-subtitle">
+                    Quản lý tòa nhà, khoa/phòng học và trạng thái tuyến đường trên bản đồ
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="admin-main-tabs" role="tablist" aria-label="Chức năng quản trị">
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "buildings")"
+                        class="admin-main-tab @(activeTab == "buildings" ? "active" : "")"
+                        @onclick='() => activeTab = "buildings"'>
+                    🏢 Tòa nhà &amp; Phòng học
+                </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "roads")"
+                        class="admin-main-tab @(activeTab == "roads" ? "active" : "")"
+                        @onclick='() => activeTab = "roads"'>
+                    🚧 Tuyến đường &amp; Sự cố
+                </button>
+            </div>
+
+            <a href="/" class="btn btn-light border admin-pill-btn text-secondary fw-semibold">
+                ← Quay lại Bản đồ
+            </a>
+        </div>
+    </header>
+
+    <!-- ==================== NỘI DUNG TAB ĐANG CHỌN ==================== -->
+    @if (activeTab == "buildings")
+    {
+        <BuildingAdminTab />
+    }
+    else
+    {
+        <RoadAdminTab />
+    }
+</div>
+
+<style>
+    .admin-shell {
+        min-height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
+        background: var(--surface-page, #F2F6FA);
+        border-radius: 22px;
+    }
+
+    .admin-topbar {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 14px 20px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-left: 4px solid var(--brand-blue, #0076BE);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
+    }
+
+    .admin-subbar {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 16px;
+        padding: 10px 16px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: 0 4px 12px rgba(0, 58, 99, 0.04);
+    }
+
+    .brand-accent-bar {
+        width: 4px;
+        height: 34px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
+        flex-shrink: 0;
+    }
+
+    .admin-title {
+        color: var(--brand-blue-deep, #003A63);
+        letter-spacing: -0.015em;
+    }
+
+    .admin-subtitle {
+        font-size: 12px;
+        color: var(--text-muted, #698099);
+    }
+
+    .admin-pill-btn {
+        border-radius: 999px;
+        font-size: 13px;
+        padding: 7px 16px;
+    }
+
+    .admin-main-tabs {
+        display: inline-flex;
+        align-items: center;
+        background: #E9F2F9;
+        padding: 4px;
+        border-radius: 999px;
+        gap: 4px;
+    }
+
+    .admin-main-tab {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary, #3D5670);
+        font-size: 13px;
+        font-weight: 600;
+        padding: 6px 15px;
+        border-radius: 999px;
+        transition: all 0.18s ease;
+        cursor: pointer;
+    }
+
+        .admin-main-tab:hover {
+            color: var(--brand-blue-deep, #003A63);
+        }
+
+        .admin-main-tab.active {
+            background: #FFFFFF;
+            color: var(--brand-blue, #0076BE);
+            box-shadow: 0 2px 8px rgba(0, 58, 99, 0.12);
+        }
+
+    .admin-card {
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 18px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.06));
+    }
+</style>
+
+@code {
+    private string activeTab = "buildings";
+
+    protected override void OnInitialized()
+    {
+        var path = new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant();
+        if (path == "/adminroads")
+        {
+            activeTab = "roads";
+        }
+    }
+}

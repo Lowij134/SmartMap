@@ -1,0 +1,1825 @@
+﻿@page "/"
+@page "/map"
+@rendermode InteractiveServer
+@using System.Text.Json
+@using Microsoft.EntityFrameworkCore
+@using MapTesting.Data
+@using MapTesting.Algorithm
+@using MapTesting.Services
+@using MapTesting.Models
+@inject IJSRuntime JS
+@inject IWebHostEnvironment Env
+@inject IDbContextFactory<CampusDbContext> DbFactory
+@inject IShortestPathAlgorithm ShortestPathAlgorithm
+@inject IRoadStatusService RoadStatusService
+@implements IAsyncDisposable
+
+<PageTitle>Bản đồ Khuôn viên - Học viện KT&amp;CN An ninh</PageTitle>
+
+<div class="campus-shell d-flex gap-3 p-3">
+    <!-- ==================== SIDEBAR ĐIỀU KHIỂN ==================== -->
+    <aside class="campus-sidebar d-flex flex-column gap-3">
+        <!-- Header + nút 2D/3D -->
+        <div class="d-flex justify-content-between align-items-center">
+            <div class="d-flex align-items-center gap-2">
+                <span class="brand-accent-bar" aria-hidden="true"></span>
+                <div>
+                    <h5 class="mb-0 fw-bold sidebar-title">BẢN ĐỒ HỌC VIỆN</h5>
+                    <div class="sidebar-subtitle">Tra cứu địa điểm &amp; Dẫn đường 3D</div>
+                </div>
+            </div>
+            <button class="btn-mode-toggle @(is3D ? "is-3d" : "")" @onclick="Toggle3DAsync" title="Chuyển chế độ 2D / 3D">
+                @(is3D ? "3D" : "2D")
+            </button>
+        </div>
+
+        <!-- Tab chuyển giữa Tra cứu & Tìm đường (Segmented Pill) -->
+        <div class="segmented-tabs">
+            <button type="button"
+                    class="segmented-tab @(activeTab == "search" ? "active" : "")"
+                    @onclick='() => SwitchTabAsync("search")'>
+                Tra cứu <span class="tab-count">@FilteredLocations.Count()</span>
+            </button>
+            <button type="button"
+                    class="segmented-tab @(activeTab == "route" ? "active" : "")"
+                    @onclick='() => SwitchTabAsync("route")'>
+                Tìm đường
+            </button>
+        </div>
+
+        @if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="alert alert-danger rounded-4 py-2 px-3 small mb-0 border-0 shadow-sm">@loadError</div>
+        }
+
+        @if (activeTab == "search")
+        {
+            <!-- TAB 1: TÌM KIẾM & DANH SÁCH ĐỊA ĐIỂM -->
+            <div class="search-box">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input class="search-input"
+                       placeholder="Tìm Nhà ăn, Căng tin, D1-D6, E1-E6..."
+                       @bind="searchText"
+                       @bind:event="oninput" />
+                @if (!string.IsNullOrWhiteSpace(searchText))
+                {
+                    <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchText = ""'>✕</button>
+                }
+            </div>
+
+            <div class="location-list custom-scroll flex-grow-1">
+                @foreach (var item in FilteredLocations)
+                {
+                    var isSelected = selectedLocation?.Id == item.Id;
+                    <button type="button"
+                            class="location-item @(isSelected ? "active" : "")"
+                            @onclick="() => SelectLocationAsync(item)">
+                        <div class="d-flex justify-content-between align-items-center gap-2">
+                            <div class="d-flex align-items-center gap-2 text-truncate">
+                                <span class="cat-dot" style="background-color: @GetCategoryColor(item.Category);"></span>
+                                <span class="loc-name text-truncate">@item.Name</span>
+                            </div>
+                            @if (!string.IsNullOrEmpty(item.Code))
+                            {
+                                <span class="loc-code">@item.Code</span>
+                            }
+                        </div>
+                        <div class="loc-cat">@GetCategoryLabel(item.Category)</div>
+                    </button>
+                }
+
+                @if (!FilteredLocations.Any())
+                {
+                    <div class="text-center text-muted small py-4">
+                        Không tìm thấy địa điểm phù hợp.
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- TAB 2: TÌM ĐƯỜNG NGẮN NHẤT THEO PHƯƠNG TIỆN & CHẶN ĐƯỜNG (DIJKSTRA C#) -->
+            <div class="d-flex flex-column gap-3 overflow-auto custom-scroll flex-grow-1 pe-1">
+                <!-- Chọn phương tiện di chuyển -->
+                <div class="mode-selector-wrap">
+                    <div class="route-label mb-2">Phương tiện di chuyển</div>
+                    <div class="travel-mode-grid">
+                        <button type="button"
+                                class="travel-mode-btn @(travelMode == "walk" ? "active mode-walk" : "")"
+                                @onclick='() => SetTravelModeAsync("walk")'>
+                            <span class="mode-emoji" aria-hidden="true">🚶</span>
+                            <span>Đi bộ</span>
+                        </button>
+                        <button type="button"
+                                class="travel-mode-btn @(travelMode == "motorbike" ? "active mode-motorbike" : "")"
+                                @onclick='() => SetTravelModeAsync("motorbike")'>
+                            <span class="mode-emoji" aria-hidden="true">🏍</span>
+                            <span>Xe máy</span>
+                        </button>
+                        <button type="button"
+                                class="travel-mode-btn @(travelMode == "car" ? "active mode-car" : "")"
+                                @onclick='() => SetTravelModeAsync("car")'>
+                            <span class="mode-emoji" aria-hidden="true">🚗</span>
+                            <span>Ô tô</span>
+                        </button>
+                    </div>
+                    <div class="mode-hint mt-2">@GetTravelModeDescription(travelMode)</div>
+                </div>
+
+                <!-- Khối chọn điểm A - B -->
+                <div class="route-card">
+                    <div class="mb-2">
+                        <label class="route-label">
+                            <span class="route-dot bg-success"></span> Điểm xuất phát (A)
+                        </label>
+                        <select class="form-select modern-select" @bind="startLocationId">
+                            <option value="">-- Chọn điểm xuất phát --</option>
+                            @foreach (var loc in locations)
+                            {
+                                <option value="@loc.Id">@loc.Name @(string.IsNullOrEmpty(loc.Code) ? "" : $"({loc.Code})")</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="d-flex justify-content-center my-1">
+                        <button type="button" class="btn-swap" title="Đảo chiều A ↔ B" @onclick="SwapEndpointsAsync">
+                            ⇅ Đảo chiều
+                        </button>
+                    </div>
+
+                    <div>
+                        <label class="route-label">
+                            <span class="route-dot bg-danger"></span> Điểm đến (B)
+                        </label>
+                        <select class="form-select modern-select" @bind="endLocationId">
+                            <option value="">-- Chọn điểm đến --</option>
+                            @foreach (var loc in locations)
+                            {
+                                <option value="@loc.Id">@loc.Name @(string.IsNullOrEmpty(loc.Code) ? "" : $"({loc.Code})")</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Thông báo đường đang sửa / hỏng (Quản trị viên cập nhật, hệ thống tự động tránh) -->
+                @if (activeBlockedRoads.Count > 0)
+                {
+                    <div class="block-panel">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="route-label mb-0">
+                                <span>🚧 Tuyến đường đang sửa / hỏng</span>
+                                <span class="blocked-count-badge">@activeBlockedRoads.Count</span>
+                            </label>
+                        </div>
+                        <div class="mode-hint mb-2">Hệ thống tự động bỏ qua các tuyến này khi tìm đường.</div>
+                        <div class="d-flex flex-column gap-1">
+                            @foreach (var rec in activeBlockedRoads)
+                            {
+                                var edge = graphEdges.FirstOrDefault(e => e.Id == rec.RoadId);
+                                <button type="button" class="blocked-chip w-100 text-start" title="Xem trên bản đồ" @onclick="() => FlyToRoadAsync(rec.RoadId)">
+                                    <span class="text-truncate">
+                                        <strong>@rec.GetStatusLabel()</strong> • @(edge?.Name ?? rec.RoadId)@(string.IsNullOrWhiteSpace(rec.Reason) ? "" : $" — {rec.Reason}")
+                                    </span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+
+
+                <!-- Nút hành động -->
+                <div class="d-flex gap-2">
+                    <button class="btn btn-primary modern-btn flex-fill fw-semibold" @onclick="FindShortestPathAsync">
+                        Tìm đường (@GetTravelModeLabel(travelMode))
+                    </button>
+                    <button class="btn btn-light border modern-btn px-3 text-secondary" @onclick="ClearRouteAsync">
+                        Xóa
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrEmpty(routeError))
+                {
+                    <div class="alert alert-warning rounded-4 py-2 px-3 small mb-0 border-0">@routeError</div>
+                }
+
+                @if (routeResult is not null)
+                {
+                    <div class="route-result-card">
+                        <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+                            <span class="fw-bold text-primary" style="font-size: 13.5px;">
+                                @GetTravelModeIcon(routeResult.TravelMode) Lộ trình @GetTravelModeLabel(routeResult.TravelMode)
+                            </span>
+                            <span class="badge rounded-pill bg-primary-subtle text-primary px-3 py-2">
+                                @routeResult.EstimatedTimeText
+                            </span>
+                        </div>
+
+                        @if (routeResult.IsDetour)
+                        {
+                            <div class="route-notice-detour mb-2">
+                                🚧 Đã tự động vòng tránh đoạn đường đang sửa/hỏng@(routeResult.DetourExtraMeters >= 1 ? $" (+{routeResult.DetourExtraMeters:0.#} m)" : "").
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrEmpty(routeResult.AccessNote))
+                        {
+                            <div class="route-notice-info mb-2">
+                                ℹ @routeResult.AccessNote
+                            </div>
+                        }
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-6">
+                                <div class="stat-pill">
+                                    <div class="stat-label">Quãng đường trên đường</div>
+                                    <div class="stat-value">@routeResult.TotalDistanceMeters.ToString("0.#") m</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="stat-pill">
+                                    <div class="stat-label">Điểm giao</div>
+                                    <div class="stat-value">@routeResult.JunctionCount nút</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        @if (routeResult.RoadNames.Count > 0)
+                        {
+                            <div class="small mb-3">
+                                <div class="fw-semibold text-secondary mb-1">Đi qua các tuyến:</div>
+                                <ol class="route-steps mb-0">
+                                    @foreach (var road in routeResult.RoadNames)
+                                    {
+                                        <li>@road</li>
+                                    }
+                                </ol>
+                            </div>
+                        }
+
+                        <div class="d-grid">
+                            @if (!isNavigating)
+                            {
+                                <button class="btn btn-success modern-btn fw-semibold" @onclick="StartNavigationAsync">
+                                    ▶ Bắt đầu dẫn đường (@GetTravelModeLabel(routeResult.TravelMode))
+                                </button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-danger modern-btn fw-semibold" @onclick="StopNavigationAsync">
+                                    ⏹ Dừng dẫn đường
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </aside>
+
+    <!-- ==================== KHUNG BẢN ĐỒ MAPLIBRE ==================== -->
+    <main class="campus-map-wrap position-relative flex-grow-1">
+        <div id="maplibre-test" class="w-100 h-100"></div>
+
+        <!-- Huy hiệu nổi góc trên-trái đồng bộ thương hiệu Học viện -->
+        <div class="map-brand-badge" aria-hidden="true">
+            <img src="/images/logo-hoc-vien.png" alt="" class="map-brand-logo" />
+            <div class="map-brand-text">
+                <div class="map-brand-title">Bản đồ Khuôn viên 3D</div>
+                <div class="map-brand-sub">HV Kỹ thuật &amp; CN An ninh</div>
+            </div>
+        </div>
+
+        <!-- Cụm nút Street View + Xoay 360° + Zoom góc dưới-phải -->
+        <div class="map-controls-stack">
+            <button type="button"
+                    class="map-ctrl-pill @(isStreetView ? "active" : "")"
+                    title="Góc nhìn sát mặt đất (Street View)"
+                    @onclick="ToggleStreetViewAsync">
+                <span>👁</span>
+                <span>@(isStreetView ? "Thoát phố" : "Góc phố")</span>
+            </button>
+
+            <div class="map-ctrl-group">
+                <button type="button" class="map-ctrl-btn" title="Xoay trái 45°" @onclick="() => RotateMapAsync(-45)">↺</button>
+                <button type="button" class="map-ctrl-btn fw-bold" title="Về hướng Bắc" @onclick="ResetNorthAsync">N</button>
+                <button type="button" class="map-ctrl-btn" title="Xoay phải 45°" @onclick="() => RotateMapAsync(45)">↻</button>
+            </div>
+
+            <div class="map-ctrl-group">
+                <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Phóng to" @onclick="() => ZoomMapAsync(0.8)">+</button>
+                <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Thu nhỏ" @onclick="() => ZoomMapAsync(-0.8)">−</button>
+            </div>
+        </div>
+
+        <!-- Bảng chú giải nổi góc dưới-trái -->
+        <div class="map-legend">
+            <div class="d-flex justify-content-between align-items-center gap-3 @(showLegend ? "mb-2" : "")">
+                <span class="legend-title mb-0">Chú giải bản đồ</span>
+                <button type="button"
+                        class="legend-toggle-btn"
+                        @onclick="() => showLegend = !showLegend">
+                    @(showLegend ? "Thu gọn" : "Mở")
+                </button>
+            </div>
+
+            @if (showLegend)
+            {
+                <div class="legend-item"><span class="legend-swatch" style="background:#005A94;"></span> Khu Hành chính / Hội trường</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#0076BE;"></span> Khu Giảng đường (D, E, T)</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#EA580C;"></span> Nhà ăn / Căng tin</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#E01A24;"></span> Bệnh xá</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#16A34A;"></span> Cổng ra vào</div>
+                <div class="legend-divider"></div>
+                <div class="legend-item"><span class="legend-line legend-walk"></span> Tuyến Đi bộ</div>
+                <div class="legend-item"><span class="legend-line legend-motorbike"></span> Tuyến Xe máy</div>
+                <div class="legend-item"><span class="legend-line legend-car"></span> Tuyến Ô tô</div>
+                <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường đang chặn (sửa / hỏng)</div>
+            }
+        </div>
+    </main>
+</div>
+
+<!-- ==================== CSS ĐỒNG BỘ LOGO HỌC VIỆN ==================== -->
+<style>
+    .campus-shell {
+        height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
+        min-height: 600px;
+        background: var(--surface-page, #F2F6FA);
+        border-radius: 22px;
+    }
+
+    /* Sidebar nổi bo tròn */
+    .campus-sidebar {
+        width: 360px;
+        min-width: 320px;
+        background: var(--surface-card, #FFFFFF);
+        border-radius: 20px;
+        padding: 18px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-top: 3px solid var(--brand-blue, #0076BE);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
+    }
+
+    .brand-accent-bar {
+        width: 4px;
+        height: 32px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
+        flex-shrink: 0;
+    }
+
+    .sidebar-title {
+        color: var(--brand-blue-deep, #003A63);
+        font-size: 0.98rem;
+        letter-spacing: -0.01em;
+    }
+
+    .sidebar-subtitle {
+        font-size: 11px;
+        color: var(--text-muted, #698099);
+    }
+
+    .btn-mode-toggle {
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        background: var(--surface-subtle, #F7FAFD);
+        color: var(--text-secondary, #3D5670);
+        font-size: 12px;
+        font-weight: 700;
+        padding: 5px 14px;
+        border-radius: 999px;
+        transition: all 0.2s ease;
+    }
+
+        .btn-mode-toggle:hover {
+            background: var(--brand-blue-soft, #EBF5FC);
+            border-color: var(--brand-blue-border, #B3D9F2);
+            color: var(--brand-blue, #0076BE);
+        }
+
+        .btn-mode-toggle.is-3d {
+            background: linear-gradient(135deg, var(--brand-blue, #0076BE), var(--brand-blue-dark, #005A94));
+            border-color: var(--brand-blue-dark, #005A94);
+            color: #FFFFFF;
+            box-shadow: 0 4px 10px rgba(0, 118, 190, 0.28);
+        }
+
+    /* Segmented Pill Tabs */
+    .segmented-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: #E9F2F9;
+        padding: 4px;
+        border-radius: 14px;
+        gap: 4px;
+    }
+
+    .segmented-tab {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary, #3D5670);
+        font-size: 13px;
+        font-weight: 600;
+        padding: 8px 10px;
+        border-radius: 10px;
+        transition: all 0.2s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+    }
+
+        .segmented-tab:hover {
+            color: var(--brand-blue-deep, #003A63);
+        }
+
+        .segmented-tab.active {
+            background: #FFFFFF;
+            color: var(--brand-blue, #0076BE);
+            box-shadow: 0 2px 8px rgba(0, 58, 99, 0.1);
+        }
+
+    .tab-count {
+        font-size: 11px;
+        background: #D6E6F4;
+        color: var(--text-secondary, #3D5670);
+        padding: 1px 7px;
+        border-radius: 999px;
+    }
+
+    .segmented-tab.active .tab-count {
+        background: var(--brand-blue-soft, #EBF5FC);
+        color: var(--brand-blue-dark, #005A94);
+    }
+
+    /* Thanh tìm kiếm bo tròn */
+    .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+    .search-icon {
+        position: absolute;
+        left: 12px;
+        width: 16px;
+        height: 16px;
+        color: var(--text-muted, #698099);
+        pointer-events: none;
+    }
+
+    .search-input {
+        width: 100%;
+        padding: 9px 32px 9px 36px;
+        font-size: 13px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 12px;
+        background: var(--surface-subtle, #F7FAFD);
+        color: var(--text-primary, #0B2540);
+        outline: none;
+        transition: all 0.2s ease;
+    }
+
+        .search-input:focus {
+            background: #FFFFFF;
+            border-color: var(--brand-blue, #0076BE);
+            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+        }
+
+    .search-clear {
+        position: absolute;
+        right: 8px;
+        border: none;
+        background: var(--border-subtle, #DAE5F0);
+        color: var(--text-secondary, #3D5670);
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        font-size: 11px;
+        line-height: 1;
+        cursor: pointer;
+    }
+
+    /* Danh sách địa điểm dạng thẻ mềm */
+    .location-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        overflow-y: auto;
+        padding-right: 4px;
+        min-height: 120px;
+    }
+
+    .location-item {
+        width: 100%;
+        text-align: left;
+        border: 1px solid transparent;
+        background: #FFFFFF;
+        padding: 10px 12px;
+        border-radius: 14px;
+        transition: all 0.16s ease;
+        cursor: pointer;
+    }
+
+        .location-item:hover {
+            background: var(--surface-subtle, #F7FAFD);
+            border-color: var(--border-subtle, #DAE5F0);
+        }
+
+        .location-item.active {
+            background: var(--brand-blue-soft, #EBF5FC);
+            border-color: var(--brand-blue-border, #B3D9F2);
+            box-shadow: 0 2px 8px rgba(0, 118, 190, 0.1);
+        }
+
+    .cat-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+    }
+
+    .loc-name {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--text-primary, #0B2540);
+    }
+
+    .location-item.active .loc-name {
+        color: var(--brand-blue-dark, #005A94);
+    }
+
+    .loc-code {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #EDF4FA;
+        color: var(--text-secondary, #3D5670);
+        flex-shrink: 0;
+    }
+
+    .location-item.active .loc-code {
+        background: var(--brand-blue, #0076BE);
+        color: #FFFFFF;
+    }
+
+    .loc-cat {
+        font-size: 11.5px;
+        color: var(--text-muted, #698099);
+        margin-top: 2px;
+        padding-left: 16px;
+    }
+
+    /* Tab tìm đường: chọn phương tiện & chặn đường */
+    .mode-selector-wrap,
+    .block-panel {
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 16px;
+        padding: 12px;
+    }
+
+    .travel-mode-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+    }
+
+    .travel-mode-btn {
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        background: #FFFFFF;
+        color: var(--text-secondary, #3D5670);
+        border-radius: 12px;
+        padding: 7px 6px;
+        font-size: 12px;
+        font-weight: 700;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        cursor: pointer;
+        transition: all 0.16s ease;
+    }
+
+        .travel-mode-btn:hover {
+            border-color: var(--brand-blue-border, #B3D9F2);
+            background: var(--brand-blue-soft, #EBF5FC);
+            color: var(--brand-blue-deep, #003A63);
+        }
+
+        .travel-mode-btn.active.mode-walk {
+            background: var(--brand-red-soft, #FEF2F2);
+            border-color: var(--brand-red, #E01A24);
+            color: var(--brand-red, #E01A24);
+            box-shadow: 0 2px 8px rgba(224, 26, 36, 0.14);
+        }
+
+        .travel-mode-btn.active.mode-motorbike {
+            background: #FFFBEB;
+            border-color: #D97706;
+            color: #B45309;
+            box-shadow: 0 2px 8px rgba(217, 119, 6, 0.16);
+        }
+
+        .travel-mode-btn.active.mode-car {
+            background: var(--brand-blue-soft, #EBF5FC);
+            border-color: var(--brand-blue, #0076BE);
+            color: var(--brand-blue-dark, #005A94);
+            box-shadow: 0 2px 8px rgba(0, 118, 190, 0.16);
+        }
+
+    .mode-emoji {
+        font-size: 15px;
+        line-height: 1.1;
+    }
+
+    .mode-hint {
+        font-size: 11px;
+        color: var(--text-muted, #698099);
+        line-height: 1.35;
+    }
+
+    .blocked-count-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--brand-red, #E01A24);
+        color: #FFFFFF;
+        font-size: 10.5px;
+        font-weight: 700;
+    }
+
+    .btn-clear-blocks {
+        border: none;
+        background: transparent;
+        color: var(--brand-red, #E01A24);
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 0 4px;
+        cursor: pointer;
+    }
+
+        .btn-clear-blocks:hover {
+            text-decoration: underline;
+        }
+
+    .btn-pick-road {
+        border: 1px dashed var(--brand-blue-border, #B3D9F2);
+        background: #FFFFFF;
+        color: var(--brand-blue-dark, #005A94);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 7px 10px;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: all 0.16s ease;
+    }
+
+        .btn-pick-road:hover {
+            background: var(--brand-blue-soft, #EBF5FC);
+            border-color: var(--brand-blue, #0076BE);
+        }
+
+        .btn-pick-road.active {
+            background: var(--brand-red-soft, #FEF2F2);
+            border: 1px solid var(--brand-red, #E01A24);
+            color: var(--brand-red-dark, #B9131C);
+            box-shadow: 0 2px 8px rgba(224, 26, 36, 0.14);
+        }
+
+    .blocked-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .blocked-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 4px 8px 4px 10px;
+        border-radius: 999px;
+        background: var(--brand-red-soft, #FEF2F2);
+        border: 1px solid var(--brand-red-border, #FECACA);
+        color: var(--brand-red-dark, #B9131C);
+        font-size: 11.5px;
+        font-weight: 600;
+    }
+
+    .blocked-chip-remove {
+        border: none;
+        background: rgba(224, 26, 36, 0.14);
+        color: var(--brand-red-dark, #B9131C);
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        font-size: 10px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+        .blocked-chip-remove:hover {
+            background: var(--brand-red, #E01A24);
+            color: #FFFFFF;
+        }
+
+    .route-notice-detour {
+        background: #FFFBEB;
+        border: 1px solid #FDE68A;
+        color: #92400E;
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 6px 10px;
+        border-radius: 10px;
+    }
+
+    .route-notice-info {
+        background: var(--brand-blue-soft, #EBF5FC);
+        border: 1px solid var(--brand-blue-border, #B3D9F2);
+        color: var(--brand-blue-deep, #003A63);
+        font-size: 11.5px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        line-height: 1.35;
+    }
+
+    .map-pick-banner {
+        position: absolute;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 12;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px 7px 14px;
+        border-radius: 999px;
+        background: rgba(185, 19, 28, 0.94);
+        color: #FFFFFF;
+        font-size: 12px;
+        box-shadow: 0 8px 22px rgba(185, 19, 28, 0.32);
+        backdrop-filter: blur(8px);
+        max-width: calc(100% - 24px);
+    }
+
+    .map-pick-done-btn {
+        border: none;
+        background: #FFFFFF;
+        color: var(--brand-red-dark, #B9131C);
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 4px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .legend-divider {
+        height: 1px;
+        background: var(--border-subtle, #DAE5F0);
+        margin: 6px 0;
+    }
+
+    /* Tab tìm đường */
+    .route-card {
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 16px;
+        padding: 12px;
+    }
+
+    .route-label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary, #3D5670);
+        margin-bottom: 5px;
+    }
+
+    .route-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+    }
+
+    .modern-select {
+        border-radius: 12px;
+        border: 1px solid var(--border-strong, #C4D5E6);
+        font-size: 13px;
+        padding: 8px 12px;
+        background-color: #FFFFFF;
+        color: var(--text-primary, #0B2540);
+    }
+
+        .modern-select:focus {
+            border-color: var(--brand-blue, #0076BE);
+            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+        }
+
+    .btn-swap {
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        background: #FFFFFF;
+        color: var(--text-secondary, #3D5670);
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 3px 12px;
+        border-radius: 999px;
+        transition: all 0.18s ease;
+    }
+
+        .btn-swap:hover {
+            background: var(--brand-blue-soft, #EBF5FC);
+            color: var(--brand-blue, #0076BE);
+            border-color: var(--brand-blue-border, #B3D9F2);
+        }
+
+    .modern-btn {
+        border-radius: 12px;
+        padding: 8px 14px;
+        font-size: 13px;
+    }
+
+    .route-result-card {
+        background: #FFFFFF;
+        border: 1px solid var(--brand-blue-border, #B3D9F2);
+        border-top: 3px solid var(--brand-blue, #0076BE);
+        border-radius: 16px;
+        padding: 14px;
+        box-shadow: 0 4px 14px rgba(0, 118, 190, 0.08);
+    }
+
+    .stat-pill {
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-radius: 12px;
+        padding: 8px 10px;
+    }
+
+    .stat-label {
+        font-size: 11px;
+        color: var(--text-muted, #698099);
+    }
+
+    .stat-value {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--brand-blue-deep, #003A63);
+    }
+
+    .route-steps {
+        padding-left: 18px;
+        color: var(--text-secondary, #3D5670);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    /* Thanh cuộn mảnh gọn */
+    .custom-scroll::-webkit-scrollbar {
+        width: 5px;
+    }
+
+    .custom-scroll::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .custom-scroll::-webkit-scrollbar-thumb {
+        background: var(--border-strong, #C4D5E6);
+        border-radius: 999px;
+    }
+
+        .custom-scroll::-webkit-scrollbar-thumb:hover {
+            background: var(--text-muted, #698099);
+        }
+
+    /* Khung bản đồ bo tròn */
+    .campus-map-wrap {
+        min-height: 500px;
+        border-radius: 20px;
+        overflow: hidden;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.08));
+        background: #DCE7F2;
+    }
+
+    /* Huy hiệu nổi trên góc trên-trái bản đồ */
+    .map-brand-badge {
+        position: absolute;
+        top: 14px;
+        left: 14px;
+        z-index: 10;
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 12px 6px 7px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(179, 217, 242, 0.95);
+        box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+        pointer-events: none;
+        user-select: none;
+    }
+
+    .map-brand-logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        object-fit: contain;
+        flex-shrink: 0;
+        display: block;
+    }
+
+    .map-brand-text {
+        line-height: 1.15;
+    }
+
+    .map-brand-title {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--brand-blue-deep, #003A63);
+    }
+
+    .map-brand-sub {
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--brand-blue, #0076BE);
+    }
+
+    /* Cụm nút điều khiển nổi góc dưới-phải */
+    .map-controls-stack {
+        position: absolute;
+        bottom: 16px;
+        right: 16px;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+    }
+
+    .map-ctrl-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(218, 229, 240, 0.95);
+        color: var(--brand-blue-deep, #003A63);
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 7px 14px;
+        border-radius: 999px;
+        box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+        transition: all 0.18s ease;
+    }
+
+        .map-ctrl-pill:hover {
+            background: #FFFFFF;
+            border-color: var(--brand-blue-border, #B3D9F2);
+            color: var(--brand-blue, #0076BE);
+            transform: translateY(-1px);
+        }
+
+        .map-ctrl-pill.active {
+            background: var(--brand-blue, #0076BE);
+            border-color: var(--brand-blue, #0076BE);
+            color: #FFFFFF;
+        }
+
+    .map-ctrl-group {
+        display: inline-flex;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(218, 229, 240, 0.95);
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+    }
+
+    .map-ctrl-btn {
+        border: none;
+        background: transparent;
+        color: var(--brand-blue-deep, #003A63);
+        min-width: 36px;
+        height: 34px;
+        font-size: 13px;
+        transition: background 0.15s ease, color 0.15s ease;
+    }
+
+        .map-ctrl-btn:hover {
+            background: var(--brand-blue-soft, #EBF5FC);
+            color: var(--brand-blue, #0076BE);
+        }
+
+        .map-ctrl-btn + .map-ctrl-btn {
+            border-left: 1px solid var(--border-subtle, #DAE5F0);
+        }
+
+    /* Ghim Pin HTML */
+    .campus-pin {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        cursor: pointer;
+        transition: transform 0.15s ease;
+    }
+
+        .campus-pin:hover {
+            transform: scale(1.12);
+            z-index: 20;
+        }
+
+    .pin-badge {
+        background: rgba(255, 255, 255, 0.96);
+        color: var(--text-primary, #0B2540);
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        box-shadow: 0 3px 8px rgba(0, 42, 74, 0.22);
+        white-space: nowrap;
+        margin-bottom: 4px;
+    }
+
+    .pin-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 2px solid #FFFFFF;
+        box-shadow: 0 2px 6px rgba(0, 42, 74, 0.35);
+    }
+
+    /* Bảng chú giải nổi góc dưới-trái */
+    .map-legend {
+        position: absolute;
+        bottom: 16px;
+        left: 16px;
+        z-index: 10;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(218, 229, 240, 0.95);
+        padding: 10px 14px;
+        border-radius: 16px;
+        box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+        font-size: 12px;
+        color: var(--text-primary, #0B2540);
+    }
+
+    .legend-title {
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-size: 11px;
+        color: var(--brand-blue-deep, #003A63);
+    }
+
+    .legend-toggle-btn {
+        border: none;
+        background: var(--brand-blue-soft, #EBF5FC);
+        color: var(--brand-blue-dark, #005A94);
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 10px;
+        border-radius: 999px;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+        .legend-toggle-btn:hover {
+            background: var(--brand-blue-tint, #D7ECFA);
+            color: var(--brand-blue-deep, #003A63);
+        }
+
+    .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 5px 0;
+    }
+
+    .legend-swatch {
+        width: 12px;
+        height: 12px;
+        border-radius: 4px;
+        display: inline-block;
+        flex-shrink: 0;
+    }
+
+    .legend-line {
+        width: 22px;
+        height: 0;
+        border-top: 3px dashed var(--brand-red, #E01A24);
+        display: inline-block;
+        flex-shrink: 0;
+    }
+
+    .legend-line.legend-walk {
+        border-top: 3px dashed #E01A24;
+    }
+
+    .legend-line.legend-motorbike {
+        border-top: 3.5px solid #D97706;
+    }
+
+    .legend-line.legend-car {
+        border-top: 4px solid #0076BE;
+    }
+
+    .legend-line.legend-blocked {
+        border-top: 3.5px dashed #DC2626;
+        box-shadow: 0 0 0 2px #FEF08A;
+    }
+
+    /* Modal chi tiết bo tròn mềm mại */
+    .campus-modal-backdrop {
+        background-color: rgba(0, 32, 58, 0.5);
+        backdrop-filter: blur(4px);
+        z-index: 1055;
+    }
+
+    .campus-modal-content {
+        border-radius: 24px;
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        overflow: hidden;
+        box-shadow: 0 20px 50px rgba(0, 32, 58, 0.28);
+    }
+
+    .dept-card {
+        background: var(--surface-subtle, #F7FAFD);
+        border: 1px solid var(--border-subtle, #DAE5F0);
+        border-left: 3px solid var(--brand-blue, #0076BE);
+        border-radius: 14px;
+        padding: 10px 12px;
+        height: 100%;
+    }
+
+    .btn-floor-active {
+        background-color: var(--brand-blue-deep, #003A63);
+        border-color: var(--brand-blue-deep, #003A63);
+        color: #FFFFFF;
+    }
+
+    @@media (max-width: 991.98px) {
+        .campus-shell {
+            flex-direction: column;
+            height: auto;
+        }
+
+        .campus-sidebar {
+            width: 100%;
+            min-width: 0;
+            max-height: 460px;
+        }
+
+        .campus-map-wrap {
+            height: 68vh;
+            min-height: 460px;
+        }
+    }
+</style>
+
+<!-- ==================== DIALOG CHI TIẾT TÒA NHÀ ==================== -->
+@if (showDetailDialog && selectedLocation is not null)
+{
+    var displayName = !string.IsNullOrWhiteSpace(selectedBuildingDb?.Name)
+        ? selectedBuildingDb.Name
+        : selectedLocation.Name;
+    var displayDesc = !string.IsNullOrWhiteSpace(selectedBuildingDb?.Description)
+        ? selectedBuildingDb.Description
+        : selectedLocation.Description;
+    var displayImage = !string.IsNullOrWhiteSpace(selectedBuildingDb?.ImageUrl)
+        ? selectedBuildingDb.ImageUrl
+        : "/images/buildings/default.jpg";
+
+    <div class="modal fade show d-block campus-modal-backdrop"
+         tabindex="-1"
+         @onclick="CloseDetailDialog">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"
+             @onclick:stopPropagation="true">
+            <div class="modal-content campus-modal-content">
+
+                <!-- Banner ảnh tòa nhà -->
+                <div class="position-relative bg-dark">
+                    <img src="@displayImage"
+                         alt="@displayName"
+                         onerror="this.onerror=null;this.src='/images/buildings/default.jpg';"
+                         style="width: 100%; height: 240px; object-fit: cover; opacity: 0.95;" />
+
+                    <button type="button"
+                            class="btn btn-dark bg-opacity-75 btn-sm position-absolute top-0 end-0 m-3 rounded-circle"
+                            style="width: 34px; height: 34px;"
+                            title="Đóng"
+                            @onclick="CloseDetailDialog">
+                        ✕
+                    </button>
+
+                    <!-- Tên & nhãn phủ góc dưới ảnh -->
+                    <div class="position-absolute bottom-0 start-0 end-0 p-4 text-white"
+                         style="background: linear-gradient(transparent, rgba(0, 34, 62, 0.90));">
+                        <div class="d-flex align-items-center gap-2 mb-1">
+                            <span class="badge rounded-pill bg-primary px-3">@GetCategoryLabel(selectedLocation.Category)</span>
+                            @if (!string.IsNullOrEmpty(selectedLocation.Code))
+                            {
+                                <span class="badge rounded-pill bg-light text-dark px-3">@selectedLocation.Code</span>
+                            }
+                        </div>
+                        <h4 class="fw-bold mb-0">@displayName</h4>
+                    </div>
+                </div>
+
+                <!-- Nội dung chi tiết -->
+                <div class="modal-body p-4">
+                    @if (!string.IsNullOrEmpty(displayDesc))
+                    {
+                        <p class="text-muted mb-4">@displayDesc</p>
+                    }
+
+                    @if (isLoadingDetails)
+                    {
+                        <div class="text-center py-4 text-muted">
+                            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+                            Đang tải thông tin khoa &amp; phòng từ SQL Server...
+                        </div>
+                    }
+                    else if (selectedBuildingDb is not null)
+                    {
+                        <!-- 1. Khoa / Đơn vị trực thuộc -->
+                        <div class="mb-4">
+                            <h6 class="fw-bold text-uppercase small text-secondary mb-2">
+                                Khoa / Đơn vị trực thuộc (@selectedBuildingDb.Departments.Count)
+                            </h6>
+                            @if (selectedBuildingDb.Departments.Count == 0)
+                            {
+                                <div class="small text-muted fst-italic">Chưa cập nhật khoa/đơn vị cho tòa nhà này.</div>
+                            }
+                            else
+                            {
+                                <div class="row g-2">
+                                    @foreach (var dept in selectedBuildingDb.Departments)
+                                    {
+                                        <div class="col-md-6">
+                                            <div class="dept-card">
+                                                <div class="fw-semibold text-primary">@dept.DepartmentName</div>
+                                                @if (!string.IsNullOrWhiteSpace(dept.OfficeLocation))
+                                                {
+                                                    <small class="text-muted">Vị trí: @dept.OfficeLocation</small>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <!-- 2. Phân bổ phòng theo tầng -->
+                        <div>
+                            <h6 class="fw-bold text-uppercase small text-secondary mb-2">
+                                Sơ đồ phân bổ phòng (@selectedBuildingDb.Rooms.Count phòng)
+                            </h6>
+                            @if (selectedBuildingDb.Rooms.Count == 0)
+                            {
+                                <div class="small text-muted fst-italic">Chưa có danh sách phòng cho tòa nhà này.</div>
+                            }
+                            else
+                            {
+                                var floorGroups = selectedBuildingDb.Rooms
+                                    .GroupBy(r => r.FloorNumber)
+                                    .OrderBy(g => g.Key)
+                                    .ToList();
+
+                                var currentFloor = selectedFloorNumber ?? floorGroups[0].Key;
+                                var roomsInFloor = floorGroups
+                                    .FirstOrDefault(g => g.Key == currentFloor)?
+                                    .OrderBy(r => r.RoomCode)
+                                    .ToList() ?? new List<BuildingRoom>();
+
+                                <!-- Tab chọn tầng dạng pill -->
+                                <div class="d-flex flex-wrap gap-2 mb-3">
+                                    @foreach (var grp in floorGroups)
+                                    {
+                                        var floorNo = grp.Key;
+                                        <button class="btn btn-sm rounded-pill px-3 @(currentFloor == floorNo ? "btn-floor-active" : "btn-outline-secondary")"
+                                                @onclick="() => selectedFloorNumber = floorNo">
+                                            Tầng @floorNo (@grp.Count())
+                                        </button>
+                                    }
+                                </div>
+
+                                <!-- Bảng danh sách phòng của tầng -->
+                                <div class="table-responsive border rounded-4 overflow-hidden">
+                                    <table class="table table-sm table-hover align-middle mb-0 small">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="ps-3" style="width: 110px;">Mã phòng</th>
+                                                <th>Tên / Chức năng</th>
+                                                <th style="width: 130px;">Loại phòng</th>
+                                                <th class="pe-3 text-end" style="width: 90px;">Sức chứa</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var room in roomsInFloor)
+                                            {
+                                                <tr>
+                                                    <td class="ps-3 fw-semibold text-primary">@room.RoomCode</td>
+                                                    <td>@room.RoomName</td>
+                                                    <td><span class="badge rounded-pill bg-light text-dark border">@room.RoomType</span></td>
+                                                    <td class="pe-3 text-end text-muted">
+                                                        @(room.Capacity.HasValue ? $"{room.Capacity} chỗ" : "—")
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-light border rounded-4 small mb-0 text-muted">
+                            Chưa có thông tin chi tiết khoa/phòng cho công trình này.
+                        </div>
+                    }
+                </div>
+
+                <!-- Footer: Các nút thao tác nhanh -->
+                <div class="modal-footer bg-light border-0 px-4 py-3 justify-content-between">
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-success btn-sm rounded-pill px-3 fw-semibold" @onclick="() => SetAsStart(selectedLocation.Id)">
+                            Đi từ đây (A)
+                        </button>
+                        <button class="btn btn-danger btn-sm rounded-pill px-3 fw-semibold" @onclick="() => SetAsEnd(selectedLocation.Id)">
+                            Đến đây (B)
+                        </button>
+                    </div>
+                    <button class="btn btn-outline-secondary btn-sm rounded-pill px-3" @onclick="CloseDetailDialog">Đóng</button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+@code {
+    private DotNetObjectReference<Test>? dotNetRef;
+
+    private string activeTab = "search";
+    private string searchText = "";
+    private bool is3D = true;
+    private bool showLegend = true;
+    private bool isStreetView;
+    private bool isNavigating;
+    private string? loadError;
+
+    // Dữ liệu đọc từ campus-smart-map.json
+    private List<LocationItem> locations = new();
+    private Dictionary<string, double[]> graphNodes = new();
+    private List<GraphEdgeDto> graphEdges = new();
+
+    // Dữ liệu địa điểm đang chọn & trạng thái Dialog
+    private LocationItem? selectedLocation;
+    private BuildingInfo? selectedBuildingDb;
+    private int? selectedFloorNumber;
+    private bool isLoadingDetails;
+    private bool showDetailDialog;
+
+    // Trạng thái tìm đường & phương tiện & chặn đường
+    private string startLocationId = "cong-1";
+    private string endLocationId = "nha-an";
+    private string travelMode = "walk"; // "walk" | "motorbike" | "car"
+    private readonly HashSet<string> blockedRoadIds = new(StringComparer.OrdinalIgnoreCase);
+    private List<RoadStatusRecord> activeBlockedRoads = new();
+    private bool isDisposed;
+    private string? routeError;
+    private RouteResult? routeResult;
+
+    private IEnumerable<LocationItem> FilteredLocations => locations
+        .Where(b => string.IsNullOrWhiteSpace(searchText)
+            || b.Name.Contains(searchText, StringComparison.OrdinalIgnoreCase)
+            || b.Code.Contains(searchText, StringComparison.OrdinalIgnoreCase)
+            || GetCategoryLabel(b.Category).Contains(searchText, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        RoadStatusService.OnRoadStatusesChanged += HandleRoadStatusesChanged;
+        await LoadCampusJsonAsync();
+        await LoadBlockedRoadsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            dotNetRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("campusMapLibre.init", "maplibre-test", dotNetRef);
+            await SyncBlockedRoadsToMapAsync();
+            await JS.InvokeVoidAsync("campusMapLibre.setTravelMode", travelMode);
+        }
+    }
+
+    private async Task LoadCampusJsonAsync()
+    {
+        try
+        {
+            var filePath = Path.Combine(Env.WebRootPath, "data", "campus-smart-map.json");
+            if (!File.Exists(filePath))
+            {
+                loadError = "Không tìm thấy file wwwroot/data/campus-smart-map.json";
+                return;
+            }
+
+            await using var stream = File.OpenRead(filePath);
+            var root = await JsonSerializer.DeserializeAsync<MapJsonRoot>(stream, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+            if (root is null) return;
+
+            locations = root.Features
+                .Where(f => f.Properties is not null
+                    && f.Properties.IsRoutable == true
+                    && f.Properties.Center is { Length: 2 })
+                .Select(f => new LocationItem(
+                    Id: f.Properties!.Id,
+                    Name: f.Properties.Name,
+                    Code: f.Properties.Code ?? "",
+                    Category: f.Properties.Category,
+                    NearestNodeId: f.Properties.NearestNodeId ?? "",
+                    Lng: f.Properties.Center![0],
+                    Lat: f.Properties.Center![1],
+                    Description: f.Properties.Description ?? ""
+                ))
+                .OrderBy(x => x.Category == "gate" ? 0 : x.Category == "building" ? 1 : 2)
+                .ThenBy(x => x.Name)
+                .ToList();
+
+            if (root.RoutingGraph is not null)
+            {
+                graphNodes = root.RoutingGraph.Nodes
+                    .Where(n => n.Coordinates is { Length: 2 })
+                    .ToDictionary(n => n.Id, n => n.Coordinates);
+
+                graphEdges = root.RoutingGraph.Edges;
+            }
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Lỗi đọc JSON: {ex.Message}";
+        }
+    }
+
+    private async Task LoadBuildingDetailsFromDbAsync(string featureId)
+    {
+        isLoadingDetails = true;
+        selectedBuildingDb = null;
+        selectedFloorNumber = null;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            selectedBuildingDb = await db.Buildings
+                .Include(b => b.Departments)
+                .Include(b => b.Rooms)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(b => b.FeatureId == featureId);
+
+            if (selectedBuildingDb is not null && selectedBuildingDb.Rooms.Count > 0)
+            {
+                selectedFloorNumber = selectedBuildingDb.Rooms.Min(r => r.FloorNumber);
+            }
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Lỗi truy vấn SQL Server: {ex.Message}";
+        }
+        finally
+        {
+            isLoadingDetails = false;
+        }
+    }
+
+    // Bấm trong thanh danh sách bên trái -> CHỈ zoom tới đối tượng, không mở Dialog
+    private async Task SelectLocationAsync(LocationItem item)
+    {
+        selectedLocation = item;
+        showDetailDialog = false;
+        await JS.InvokeVoidAsync("campusMapLibre.flyTo", item.Lng, item.Lat);
+    }
+
+    private void CloseDetailDialog()
+    {
+        showDetailDialog = false;
+    }
+
+    private async Task Toggle3DAsync()
+    {
+        is3D = !is3D;
+        if (!is3D) isStreetView = false;
+        await JS.InvokeVoidAsync("campusMapLibre.setPitch", is3D ? 55 : 0);
+    }
+
+    private async Task ToggleStreetViewAsync()
+    {
+        isStreetView = await JS.InvokeAsync<bool>("campusMapLibre.toggleStreetView");
+        is3D = true;
+    }
+
+    private async Task RotateMapAsync(double deltaDeg)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.rotateBy", deltaDeg);
+    }
+
+    private async Task ZoomMapAsync(double deltaZoom)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.zoomBy", deltaZoom);
+    }
+
+    private async Task ResetNorthAsync()
+    {
+        isStreetView = false;
+        await JS.InvokeVoidAsync("campusMapLibre.resetNorth");
+    }
+
+    private async Task StartNavigationAsync()
+    {
+        var speedMps = travelMode switch
+        {
+            "car" => 24,
+            "motorbike" => 18,
+            _ => 11
+        };
+        isNavigating = await JS.InvokeAsync<bool>("campusMapLibre.startNavigation", speedMps, travelMode);
+    }
+
+    private async Task StopNavigationAsync()
+    {
+        isNavigating = false;
+        await JS.InvokeVoidAsync("campusMapLibre.stopNavigation", true);
+    }
+
+    [JSInvokable]
+    public async Task OnNavigationEnded()
+    {
+        isNavigating = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void SetAsStart(string id)
+    {
+        startLocationId = id;
+        activeTab = "route";
+        showDetailDialog = false;
+    }
+
+    private void SetAsEnd(string id)
+    {
+        endLocationId = id;
+        activeTab = "route";
+        showDetailDialog = false;
+    }
+
+    private async Task SwapEndpointsAsync()
+    {
+        (startLocationId, endLocationId) = (endLocationId, startLocationId);
+        if (routeResult is not null || !string.IsNullOrEmpty(routeError))
+        {
+            await FindShortestPathAsync();
+        }
+    }
+
+    private async Task SetTravelModeAsync(string mode)
+    {
+        if (travelMode == mode) return;
+        travelMode = mode;
+        await JS.InvokeVoidAsync("campusMapLibre.setTravelMode", travelMode);
+
+        if (routeResult is not null || !string.IsNullOrEmpty(routeError))
+        {
+            await FindShortestPathAsync();
+        }
+    }
+
+    private Task SwitchTabAsync(string tab)
+    {
+        activeTab = tab;
+        return Task.CompletedTask;
+    }
+
+    private async Task FlyToRoadAsync(string roadId)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.flyToRoad", roadId);
+    }
+
+    // Nạp danh sách đường hỏng/đang sửa do Quản trị viên đã lưu (nguồn dữ liệu duy nhất)
+    private async Task LoadBlockedRoadsAsync()
+    {
+        var saved = await RoadStatusService.GetBlockedRoadsAsync();
+        activeBlockedRoads = saved.ToList();
+        blockedRoadIds.Clear();
+        foreach (var r in activeBlockedRoads)
+        {
+            blockedRoadIds.Add(r.RoadId);
+        }
+    }
+
+    private async Task SyncBlockedRoadsToMapAsync()
+    {
+        try
+        {
+            var payload = activeBlockedRoads
+                .Select(r => new BlockedRoadMapPayload(r.RoadId, r.StatusType, r.GetStatusLabel(), r.Reason))
+                .ToArray();
+            await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    // Quản trị viên vừa lưu -> cập nhật bản đồ & tự tính lại tuyến (thuật toán tự bỏ qua đường bị chặn)
+    private void HandleRoadStatusesChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            try
+            {
+                await LoadBlockedRoadsAsync();
+                await SyncBlockedRoadsToMapAsync();
+
+                if (routeResult is not null || !string.IsNullOrEmpty(routeError))
+                {
+                    await FindShortestPathAsync();
+                }
+
+                StateHasChanged();
+            }
+            catch (JSDisconnectedException) { }
+            catch (ObjectDisposedException) { }
+        });
+    }
+
+    // ==================== THUẬT TOÁN DIJKSTRA (C#) ====================
+    private async Task FindShortestPathAsync()
+    {
+        routeError = null;
+        routeResult = null;
+        isNavigating = false;
+
+        if (string.IsNullOrWhiteSpace(startLocationId) || string.IsNullOrWhiteSpace(endLocationId))
+        {
+            routeError = "Vui lòng chọn cả điểm xuất phát và điểm đến.";
+            return;
+        }
+
+        if (startLocationId == endLocationId)
+        {
+            routeError = "Điểm xuất phát và điểm đến đang trùng nhau.";
+            return;
+        }
+
+        var startLoc = locations.FirstOrDefault(x => x.Id == startLocationId);
+        var endLoc = locations.FirstOrDefault(x => x.Id == endLocationId);
+
+        if (startLoc is null || endLoc is null)
+        {
+            routeError = "Không tìm thấy thông tin tọa độ địa điểm đã chọn.";
+            return;
+        }
+
+        var request = new RouteRequest(startLoc, endLoc, graphNodes, graphEdges, blockedRoadIds, travelMode);
+        var calculation = ShortestPathAlgorithm.FindShortestPath(request);
+
+        if (!calculation.Success || calculation.Route is null)
+        {
+            await JS.InvokeVoidAsync("campusMapLibre.clearRoute");
+            routeError = calculation.ErrorMessage;
+            return;
+        }
+
+        routeResult = calculation.Route;
+        await JS.InvokeVoidAsync("campusMapLibre.drawRoute", calculation.Coords, travelMode);
+    }
+
+    private static string GetTravelModeLabel(string mode) => mode switch
+    {
+        "car" => "Ô tô",
+        "motorbike" => "Xe máy",
+        _ => "Đi bộ"
+    };
+
+    private static string GetTravelModeIcon(string mode) => mode switch
+    {
+        "car" => "🚗",
+        "motorbike" => "🏍",
+        _ => "🚶"
+    };
+
+    private static string GetTravelModeDescription(string mode) => mode switch
+    {
+        "car" => "Chỉ di chuyển trên đường ngoài, các trục chính và trục Bắc Sân điều lệnh.",
+        "motorbike" => "Đi được đường trục chính và đường nội bộ khu Hành chính, khu E, Nam Nhà ăn.",
+        _ => "Đi được tất cả tuyến đường, lối tắt qua sân chào cờ và hành lang giữa các tòa nhà."
+    };
+
+    private async Task ClearRouteAsync()
+    {
+        routeResult = null;
+        routeError = null;
+        isNavigating = false;
+        await JS.InvokeVoidAsync("campusMapLibre.clearRoute");
+    }
+
+    // Chỉ khi click trực tiếp vào công trình hoặc ghim trên bản đồ -> mở Dialog
+    [JSInvokable]
+    public async Task OnLocationSelected(string id)
+    {
+        selectedLocation = locations.FirstOrDefault(b => b.Id == id);
+        if (selectedLocation is not null)
+        {
+            showDetailDialog = true;
+            await InvokeAsync(StateHasChanged);
+            await LoadBuildingDetailsFromDbAsync(id);
+        }
+        else
+        {
+            selectedBuildingDb = null;
+            selectedFloorNumber = null;
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private static string GetCategoryLabel(string category) => category switch
+    {
+        "building" => "Công trình",
+        "gate" => "Cổng ra vào",
+        "yard" => "Sân bãi",
+        "water" => "Mặt nước",
+        "green" => "Mảng xanh",
+        _ => category
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        RoadStatusService.OnRoadStatusesChanged -= HandleRoadStatusesChanged;
+
+        try
+        {
+            await JS.InvokeVoidAsync("campusMapLibre.dispose", "maplibre-test");
+        }
+        catch { }
+
+        dotNetRef?.Dispose();
+    }
+
+    private static string GetCategoryColor(string category) => category switch
+    {
+        "building" => "#0076BE",
+        "gate" => "#16A34A",
+        "yard" => "#698099",
+        "water" => "#06B6D4",
+        "green" => "#22C55E",
+        _ => "#94A3B8"
+    };
+
+    // ==================== DTO & MODEL ====================
+    private class MapJsonRoot
+    {
+        public RoutingGraphDto? RoutingGraph { get; set; }
+        public List<GeoFeatureDto> Features { get; set; } = new();
+    }
+
+    private class GeoFeatureDto
+    {
+        public FeaturePropsDto? Properties { get; set; }
+    }
+
+    private class FeaturePropsDto
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string? Code { get; set; }
+        public string Category { get; set; } = "";
+        public bool? IsRoutable { get; set; }
+        public string? NearestNodeId { get; set; }
+        public double[]? Center { get; set; }
+        public string? Description { get; set; }
+    }
+}
