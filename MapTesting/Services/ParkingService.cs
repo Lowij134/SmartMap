@@ -15,9 +15,11 @@ public class ParkingService : IParkingService
     };
 
     private readonly string _statusFilePath;
-    private readonly string _mapJsonPath;
+    private readonly ICampusMapDataService _mapDataService;
     private readonly IShortestPathAlgorithm _routing;
+    private readonly ILogger<ParkingService> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly object _logLock = new();
 
     // CTDL 1: Hash Table tra cứu O(1) theo LotId
     private Dictionary<string, ParkingLotState>? _lotMap;
@@ -28,12 +30,17 @@ public class ParkingService : IParkingService
 
     public event Action? OnParkingChanged;
 
-    public ParkingService(IWebHostEnvironment env, IShortestPathAlgorithm routing)
+    public ParkingService(
+        IWebHostEnvironment env,
+        ICampusMapDataService mapDataService,
+        IShortestPathAlgorithm routing,
+        ILogger<ParkingService> logger)
     {
+        _mapDataService = mapDataService;
         _routing = routing;
+        _logger = logger;
         var webRoot = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
         _statusFilePath = Path.Combine(webRoot, "data", "parking-status.json");
-        _mapJsonPath = Path.Combine(webRoot, "data", "campus-smart-map.json");
     }
 
     public async Task<IReadOnlyList<ParkingLotState>> GetAllLotsAsync()
@@ -100,12 +107,14 @@ public class ParkingService : IParkingService
 
             if (vehicleType == "car")
             {
+                if (!lot.SupportsCar) return false;
                 int next = lot.CarOccupied + delta;
                 if (next < 0 || next > lot.CarCapacity) return false;
                 lot.CarOccupied = next;
             }
             else
             {
+                if (!lot.SupportsMotorbike) return false;
                 int next = lot.MotorbikeOccupied + delta;
                 if (next < 0 || next > lot.MotorbikeCapacity) return false;
                 lot.MotorbikeOccupied = next;
@@ -114,16 +123,19 @@ public class ParkingService : IParkingService
             lot.UpdatedAt = DateTime.Now;
             changed = true;
 
-            // Đưa vào Queue (FIFO)
-            if (_recentLogs.Count >= MaxLogEntries)
-                _recentLogs.Dequeue();
+            // Đưa vào Queue (FIFO) — đồng bộ luồng với GetRecentLogs()
+            lock (_logLock)
+            {
+                if (_recentLogs.Count >= MaxLogEntries)
+                    _recentLogs.Dequeue();
 
-            _recentLogs.Enqueue(new ParkingEventLog(
-                Timestamp: DateTime.Now,
-                LotName: lot.Name,
-                ActionText: delta > 0 ? $"Xe vào (+{delta})" : $"Xe ra ({delta})",
-                VehicleLabel: vehicleType == "car" ? "Ô tô" : "Xe máy"
-            ));
+                _recentLogs.Enqueue(new ParkingEventLog(
+                    Timestamp: DateTime.Now,
+                    LotName: lot.Name,
+                    ActionText: delta > 0 ? $"Xe vào (+{delta})" : $"Xe ra ({delta})",
+                    VehicleLabel: TravelModeHelper.GetLabel(vehicleType)
+                ));
+            }
 
             await PersistToFileAsync();
         }
@@ -136,56 +148,170 @@ public class ParkingService : IParkingService
         return changed;
     }
 
-    public IReadOnlyList<ParkingEventLog> GetRecentLogs() => _recentLogs.Reverse().ToList();
+    public IReadOnlyList<ParkingEventLog> GetRecentLogs()
+    {
+        lock (_logLock)
+        {
+            return _recentLogs.Reverse().ToList();
+        }
+    }
 
-    public async Task<List<ParkingRecommendation>> RecommendBestParkingAsync(
+    public async Task<ParkingSearchResult> FindBestParkingAsync(
         LocationItem start,
-        LocationItem destination,
+        LocationItem? destination,
         string travelMode,
         IReadOnlyList<LocationItem> allLocations,
         IReadOnlyDictionary<string, double[]> graphNodes,
         IReadOnlyList<GraphEdgeDto> graphEdges,
         IReadOnlySet<string> blockedRoadIds)
     {
+        var normalizedMode = string.Equals(travelMode, "car", StringComparison.OrdinalIgnoreCase)
+            ? "car"
+            : "motorbike";
+        var modeLabel = TravelModeHelper.GetLabel(normalizedMode);
+
         var lots = await GetAllLotsAsync();
         var locById = allLocations.ToDictionary(l => l.Id, StringComparer.OrdinalIgnoreCase);
 
-        // CTDL 3: Min-Heap xếp hạng bãi xe có tổng lộ trình (Lái xe + Đi bộ) tối ưu nhất
+        // CTDL 3: Min-Heap xếp hạng bãi xe có tổng lộ trình tối ưu nhất
         var minHeap = new PriorityQueue<ParkingRecommendation, double>();
+        var excluded = new List<ExcludedParkingLot>();
 
         foreach (var lot in lots)
         {
-            if (lot.IsClosed || lot.GetAvailableForMode(travelMode) <= 0) continue;
+            if (lot.IsClosed)
+            {
+                var closedReason = string.IsNullOrWhiteSpace(lot.Note)
+                    ? "Bãi đang tạm đóng"
+                    : $"Bãi đang tạm đóng ({lot.Note})";
+                excluded.Add(new ExcludedParkingLot(lot, "closed", closedReason));
+                continue;
+            }
+
+            if (!lot.SupportsMode(normalizedMode))
+            {
+                excluded.Add(new ExcludedParkingLot(lot, "unsupported", $"Không hỗ trợ đỗ {modeLabel}"));
+                continue;
+            }
+
+            if (lot.GetAvailableForMode(normalizedMode) <= 0)
+            {
+                int cap = lot.GetCapacityForMode(normalizedMode);
+                int occ = lot.GetOccupiedForMode(normalizedMode);
+                excluded.Add(new ExcludedParkingLot(lot, "full", $"Đã đầy {modeLabel} ({occ}/{cap})"));
+                continue;
+            }
+
             if (!locById.TryGetValue(lot.LotId, out var lotLoc)) continue;
 
             // Chặng 1: Lái xe từ điểm xuất phát -> Bãi đỗ xe
-            var driveCalc = _routing.FindShortestPath(
-                new RouteRequest(start, lotLoc, graphNodes, graphEdges, blockedRoadIds, travelMode));
-            if (!driveCalc.Success || driveCalc.Route is null) continue;
+            double driveDist;
+            string driveTimeText;
+            List<string> driveRoadNames;
+            bool isDetour = false;
+            double detourExtra = 0;
+            List<double[]> driveCoords;
 
-            // Chặng 2: Đi bộ từ Bãi đỗ xe -> Tòa nhà đích
+            if (string.Equals(start.Id, lotLoc.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                driveDist = 0;
+                driveTimeText = "Ngay tại bãi";
+                driveRoadNames = new List<string>();
+                driveCoords = new List<double[]>
+                {
+                    new[] { start.Lng, start.Lat },
+                    new[] { lotLoc.Lng, lotLoc.Lat }
+                };
+            }
+            else
+            {
+                var driveCalc = _routing.FindShortestPath(
+                    new RouteRequest(start, lotLoc, graphNodes, graphEdges, blockedRoadIds, normalizedMode));
+
+                if (!driveCalc.Success || driveCalc.Route is null)
+                {
+                    // Trường hợp hai điểm quá gần nhau (cùng chiếu về 1 điểm trên khung đường, VD: Nhà xe 1 -> Nhà xe 2)
+                    if (driveCalc.FailureReason == RouteFailureReason.SameSnappedPoint)
+                    {
+                        driveDist = GeoMath.ApproxMeters(start.Lng, start.Lat, lotLoc.Lng, lotLoc.Lat);
+                        driveTimeText = "~15 giây";
+                        driveRoadNames = new List<string> { "Đoạn nối nội khu sát bãi đỗ" };
+                        driveCoords = new List<double[]>
+                        {
+                            new[] { start.Lng, start.Lat },
+                            new[] { lotLoc.Lng, lotLoc.Lat }
+                        };
+                    }
+                    else
+                    {
+                        var reason = blockedRoadIds.Count > 0
+                            ? $"Đường vào cho {modeLabel} đang bị chặn"
+                            : $"Không có đường {modeLabel} tiếp cận";
+                        excluded.Add(new ExcludedParkingLot(lot, "unreachable", reason));
+                        continue;
+                    }
+                }
+                else
+                {
+                    driveDist = driveCalc.Route.TotalDistanceMeters;
+                    driveTimeText = driveCalc.Route.EstimatedTimeText;
+                    driveRoadNames = driveCalc.Route.RoadNames;
+                    isDetour = driveCalc.Route.IsDetour;
+                    detourExtra = driveCalc.Route.DetourExtraMeters;
+                    driveCoords = driveCalc.Coords;
+                }
+            }
+
+            // Chặng 2 (tùy chọn): Đi bộ từ Bãi đỗ xe -> Tòa nhà đích
             double walkDist = 0;
+            string? walkTimeText = null;
             var walkCoords = new List<double[]>();
-            if (!string.Equals(lotLoc.Id, destination.Id, StringComparison.OrdinalIgnoreCase))
+            if (destination is not null && !string.Equals(lotLoc.Id, destination.Id, StringComparison.OrdinalIgnoreCase))
             {
                 var walkCalc = _routing.FindShortestPath(
                     new RouteRequest(lotLoc, destination, graphNodes, graphEdges, blockedRoadIds, "walk"));
-                if (!walkCalc.Success || walkCalc.Route is null) continue;
-                walkDist = walkCalc.Route.TotalDistanceMeters;
-                walkCoords = walkCalc.Coords;
+                if (!walkCalc.Success || walkCalc.Route is null)
+                {
+                    if (walkCalc.FailureReason == RouteFailureReason.SameSnappedPoint)
+                    {
+                        walkDist = GeoMath.ApproxMeters(lotLoc.Lng, lotLoc.Lat, destination.Lng, destination.Lat);
+                        walkTimeText = "~15 giây";
+                        walkCoords = new List<double[]>
+                        {
+                            new[] { lotLoc.Lng, lotLoc.Lat },
+                            new[] { destination.Lng, destination.Lat }
+                        };
+                    }
+                    else
+                    {
+                        excluded.Add(new ExcludedParkingLot(lot, "unreachable", "Không có lối đi bộ tới điểm đến"));
+                        continue;
+                    }
+                }
+                else
+                {
+                    walkDist = walkCalc.Route.TotalDistanceMeters;
+                    walkTimeText = walkCalc.Route.EstimatedTimeText;
+                    walkCoords = walkCalc.Coords;
+                }
             }
 
             // Trọng số ưu tiên giảm quãng đường đi bộ (hệ số 1.4) + phạt nhẹ nếu bãi sắp đầy
-            double occupancyPenalty = lot.GetStatusLevel(travelMode) == "nearly_full" ? 25.0 : 0.0;
-            double score = driveCalc.Route.TotalDistanceMeters + (walkDist * 1.4) + occupancyPenalty;
+            double occupancyPenalty = lot.GetStatusLevel(normalizedMode) == "nearly_full" ? 25.0 : 0.0;
+            double score = driveDist + (walkDist * 1.4) + occupancyPenalty;
 
             var rec = new ParkingRecommendation(
                 Lot: lot,
                 LotLocation: lotLoc,
-                DriveDistanceMeters: driveCalc.Route.TotalDistanceMeters,
+                DriveDistanceMeters: driveDist,
+                DriveTimeText: driveTimeText,
+                DriveRoadNames: driveRoadNames,
+                IsDetour: isDetour,
+                DetourExtraMeters: detourExtra,
                 WalkDistanceMeters: walkDist,
+                WalkTimeText: walkTimeText,
                 TotalScore: score,
-                DriveCoords: driveCalc.Coords,
+                DriveCoords: driveCoords,
                 WalkCoords: walkCoords);
 
             minHeap.Enqueue(rec, score);
@@ -196,7 +322,8 @@ public class ParkingService : IParkingService
         {
             results.Add(best);
         }
-        return results;
+
+        return new ParkingSearchResult(results, excluded);
     }
 
     private async Task EnsureLoadedAsync()
@@ -204,28 +331,18 @@ public class ParkingService : IParkingService
         if (_lotMap is not null) return;
         _lotMap = new Dictionary<string, ParkingLotState>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Nạp danh sách bãi xe từ campus-smart-map.json (subCategory == "parking")
-        if (File.Exists(_mapJsonPath))
+        // 1. Nạp danh sách bãi xe từ ICampusMapDataService (subCategory == "parking")
+        try
         {
-            await using var s = File.OpenRead(_mapJsonPath);
-            using var doc = await JsonDocument.ParseAsync(s);
-            foreach (var f in doc.RootElement.GetProperty("features").EnumerateArray())
+            var mapData = await _mapDataService.GetMapDataAsync();
+            foreach (var seed in mapData.ParkingSeeds)
             {
-                if (!f.TryGetProperty("properties", out var p)) continue;
-                var subCat = p.TryGetProperty("subCategory", out var sc) ? sc.GetString() : "";
-                if (!string.Equals(subCat, "parking", StringComparison.OrdinalIgnoreCase)) continue;
-
-                var id = p.GetProperty("id").GetString() ?? "";
-                var name = p.TryGetProperty("name", out var n) ? n.GetString() ?? id : id;
-                var code = p.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(id)) continue;
-
-                bool isStaffLot = id.Contains("can-bo", StringComparison.OrdinalIgnoreCase);
-                _lotMap[id] = new ParkingLotState
+                bool isStaffLot = seed.LotId.Contains("can-bo", StringComparison.OrdinalIgnoreCase);
+                _lotMap[seed.LotId] = new ParkingLotState
                 {
-                    LotId = id,
-                    Name = name,
-                    Code = code,
+                    LotId = seed.LotId,
+                    Name = seed.Name,
+                    Code = seed.Code,
                     AllowedTarget = isStaffLot ? "Cán bộ & Giảng viên" : "Học viên & Khách",
                     MotorbikeCapacity = isStaffLot ? 50 : 120,
                     MotorbikeOccupied = isStaffLot ? 38 : 74,
@@ -233,6 +350,10 @@ public class ParkingService : IParkingService
                     CarOccupied = isStaffLot ? 14 : 3
                 };
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không thể nạp danh sách bãi đỗ từ campus-smart-map.json");
         }
 
         // 2. Ghi đè số liệu đã lưu từ parking-status.json nếu có
@@ -250,7 +371,10 @@ public class ParkingService : IParkingService
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể đọc file trạng thái bãi xe {FilePath}", _statusFilePath);
+            }
         }
     }
 

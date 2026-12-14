@@ -1,0 +1,27 @@
+.campus-modal-backdrop {
+    background-color: rgba(0, 32, 58, 0.5);
+    backdrop-filter: blur(4px);
+    z-index: 1055;
+}
+
+.campus-modal-content {
+    border-radius: 24px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0, 32, 58, 0.28);
+}
+
+.dept-card {
+    background: var(--surface-subtle, #F7FAFD);
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-left: 3px solid var(--brand-blue, #0076BE);
+    border-radius: 14px;
+    padding: 10px 12px;
+    height: 100%;
+}
+
+.btn-floor-active {
+    background-color: var(--brand-blue-deep, #003A63);
+    border-color: var(--brand-blue-deep, #003A63);
+    color: #FFFFFF;
+}

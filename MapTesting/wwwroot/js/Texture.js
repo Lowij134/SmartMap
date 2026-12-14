@@ -106,9 +106,5 @@
         addFacade('facade-parking', '#7C3AED', '#EDE9FE', '#5B21B6');  // Nhà xe
         addFacade('facade-monument', '#D97706', '#FEF3C7', '#92400E'); // Tượng đài Bác
         addFacade('facade-default', '#64748B', '#E2E8F0', '#334155');  // Kho, Công vụ, Nhà bơm
-    },
-
-    buildTreesGeoJson: function () {
-        return { type: 'FeatureCollection', features: [] };
     }
 };

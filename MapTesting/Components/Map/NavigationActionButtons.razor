@@ -1,0 +1,38 @@
+<div class="d-flex gap-2">
+    @if (!IsGpsNavigating && !IsNavigating)
+    {
+        <button class="btn btn-primary modern-btn fw-semibold flex-fill"
+                title="@GpsTitle"
+                @onclick="OnStartGps">
+            🧭 Dẫn đường GPS
+        </button>
+        <button class="btn btn-outline-success modern-btn fw-semibold px-3"
+                title="@SimTitle"
+                @onclick="OnStartSim">
+            ▶ Mô phỏng
+        </button>
+    }
+    else if (IsGpsNavigating)
+    {
+        <button class="btn btn-danger modern-btn fw-semibold flex-fill" @onclick="OnStopGps">
+            ⏹ Dừng dẫn đường GPS
+        </button>
+    }
+    else
+    {
+        <button class="btn btn-danger modern-btn fw-semibold flex-fill" @onclick="OnStopSim">
+            ⏹ Dừng mô phỏng
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsGpsNavigating { get; set; }
+    [Parameter] public bool IsNavigating { get; set; }
+    [Parameter] public string GpsTitle { get; set; } = "Bật GPS thực tế và dẫn đường trực tiếp khi bạn di chuyển";
+    [Parameter] public string SimTitle { get; set; } = "Xem mô phỏng lộ trình trên bản đồ";
+    [Parameter] public EventCallback OnStartGps { get; set; }
+    [Parameter] public EventCallback OnStopGps { get; set; }
+    [Parameter] public EventCallback OnStartSim { get; set; }
+    [Parameter] public EventCallback OnStopSim { get; set; }
+}

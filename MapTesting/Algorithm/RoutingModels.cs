@@ -24,13 +24,27 @@ public record RouteRequest(
     IReadOnlySet<string> BlockedRoadIds,
     string TravelMode);
 
-public record RouteCalculationResult(bool Success, RouteResult? Route, List<double[]> Coords, string? ErrorMessage)
+public enum RouteFailureReason
+{
+    None,
+    AllBlocked,
+    NoRoadAccess,
+    Unreachable,
+    SameSnappedPoint
+}
+
+public record RouteCalculationResult(
+    bool Success,
+    RouteResult? Route,
+    List<double[]> Coords,
+    string? ErrorMessage,
+    RouteFailureReason FailureReason = RouteFailureReason.None)
 {
     public static RouteCalculationResult Ok(RouteResult route, List<double[]> coords)
-        => new(true, route, coords, null);
+        => new(true, route, coords, null, RouteFailureReason.None);
 
-    public static RouteCalculationResult Fail(string errorMessage)
-        => new(false, null, new List<double[]>(), errorMessage);
+    public static RouteCalculationResult Fail(string errorMessage, RouteFailureReason reason = RouteFailureReason.Unreachable)
+        => new(false, null, new List<double[]>(), errorMessage, reason);
 }
 
 public class RoutingGraphDto

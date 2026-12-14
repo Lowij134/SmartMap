@@ -1,0 +1,62 @@
+[
+  {
+    "LotId": "bai-de-xe-can-bo",
+    "Name": "Bãi để xe cán bộ",
+    "Code": "BXCB",
+    "AllowedTarget": "Cán bộ & Giảng viên",
+    "MotorbikeCapacity": 50,
+    "MotorbikeOccupied": 50,
+    "CarCapacity": 20,
+    "CarOccupied": 20,
+    "IsClosed": false,
+    "Note": null,
+    "UpdatedAt": "2026-12-14T13:52:04.237849+07:00",
+    "MotorbikeAvailable": 0,
+    "CarAvailable": 0
+  },
+  {
+    "LotId": "bai-de-xe-dong",
+    "Name": "Bãi để xe khu Đông Bắc",
+    "Code": "BXDB",
+    "AllowedTarget": "Học viên & Khách",
+    "MotorbikeCapacity": 120,
+    "MotorbikeOccupied": 74,
+    "CarCapacity": 8,
+    "CarOccupied": 3,
+    "IsClosed": false,
+    "Note": null,
+    "UpdatedAt": "2026-12-14T13:52:04.2379336+07:00",
+    "MotorbikeAvailable": 46,
+    "CarAvailable": 5
+  },
+  {
+    "LotId": "nha-xe-1",
+    "Name": "Nhà xe 1",
+    "Code": "NX1",
+    "AllowedTarget": "Học viên & Khách",
+    "MotorbikeCapacity": 120,
+    "MotorbikeOccupied": 74,
+    "CarCapacity": 8,
+    "CarOccupied": 3,
+    "IsClosed": false,
+    "Note": null,
+    "UpdatedAt": "2026-12-14T13:52:04.2379347+07:00",
+    "MotorbikeAvailable": 46,
+    "CarAvailable": 5
+  },
+  {
+    "LotId": "nha-xe-2",
+    "Name": "Nhà xe 2",
+    "Code": "NX2",
+    "AllowedTarget": "Học viên & Khách",
+    "MotorbikeCapacity": 120,
+    "MotorbikeOccupied": 74,
+    "CarCapacity": 8,
+    "CarOccupied": 3,
+    "IsClosed": false,
+    "Note": null,
+    "UpdatedAt": "2026-12-14T13:52:04.2379351+07:00",
+    "MotorbikeAvailable": 46,
+    "CarAvailable": 5
+  }
+]

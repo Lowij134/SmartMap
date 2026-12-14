@@ -1,8 +1,9 @@
-﻿@using System.Text.Json
-@using Microsoft.EntityFrameworkCore
+﻿@using Microsoft.EntityFrameworkCore
 @using MapTesting.Data
 @using MapTesting.Models
+@using MapTesting.Services
 @inject IDbContextFactory<CampusDbContext> DbFactory
+@inject ICampusMapDataService MapDataService
 @inject IWebHostEnvironment Env
 
 <!-- ==================== THANH TÁC VỤ TAB TÒA NHÀ ==================== -->
@@ -27,11 +28,14 @@
 
     <div class="row g-3">
         <!-- ==================== CỘT TRÁI: DANH SÁCH CÔNG TRÌNH ==================== -->
+        @{
+            var filteredBuildings = FilteredBuildings.ToList();
+        }
         <div class="col-md-4 col-lg-3">
             <aside class="admin-card admin-sidebar d-flex flex-column">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <span class="section-eyebrow">Công trình</span>
-                    <span class="count-pill">@FilteredBuildings.Count()</span>
+                    <span class="count-pill">@filteredBuildings.Count</span>
                 </div>
 
                 <!-- Ô tìm kiếm bo tròn -->
@@ -61,7 +65,7 @@
                     }
                     else
                     {
-                        @foreach (var b in FilteredBuildings)
+                        @foreach (var b in filteredBuildings)
                         {
                             var isSelected = selectedBuilding?.FeatureId == b.FeatureId;
                             <button type="button"
@@ -86,7 +90,7 @@
                             </button>
                         }
 
-                        @if (!FilteredBuildings.Any())
+                        @if (filteredBuildings.Count == 0)
                         {
                             <div class="p-4 text-center text-muted small">
                                 Không tìm thấy công trình phù hợp.
@@ -401,394 +405,6 @@
     </div>
 }
 
-<!-- ==================== CSS ĐỒNG BỘ LOGO HỌC VIỆN ==================== -->
-<style>
-    .admin-shell {
-        min-height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
-        background: var(--surface-page, #F2F6FA);
-        border-radius: 22px;
-    }
-
-    .admin-topbar {
-        background: var(--surface-card, #FFFFFF);
-        border-radius: 20px;
-        padding: 14px 20px;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        border-left: 4px solid var(--brand-blue, #0076BE);
-        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
-    }
-
-    .brand-accent-bar {
-        width: 4px;
-        height: 34px;
-        border-radius: 999px;
-        background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
-        flex-shrink: 0;
-    }
-
-    .admin-title {
-        color: var(--brand-blue-deep, #003A63);
-        letter-spacing: -0.015em;
-    }
-
-    .admin-subtitle {
-        font-size: 12px;
-        color: var(--text-muted, #698099);
-    }
-
-    .admin-pill-btn {
-        border-radius: 999px;
-        font-size: 13px;
-        padding: 7px 16px;
-    }
-
-    /* Thẻ nổi bo tròn */
-    .admin-card {
-        background: var(--surface-card, #FFFFFF);
-        border-radius: 20px;
-        padding: 18px;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.06));
-    }
-
-    .admin-sidebar {
-        height: 78vh;
-        position: sticky;
-        top: calc(var(--topbar-height, 60px) + 14px);
-    }
-
-    .section-eyebrow {
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--text-muted, #698099);
-    }
-
-    .count-pill {
-        font-size: 11.5px;
-        font-weight: 700;
-        background: var(--brand-blue-soft, #EBF5FC);
-        color: var(--brand-blue-dark, #005A94);
-        padding: 2px 10px;
-        border-radius: 999px;
-    }
-
-    .step-badge {
-        width: 24px;
-        height: 24px;
-        border-radius: 8px;
-        background: var(--brand-blue-soft, #EBF5FC);
-        color: var(--brand-blue, #0076BE);
-        border: 1px solid var(--brand-blue-border, #B3D9F2);
-        font-size: 12px;
-        font-weight: 700;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-    }
-
-    .id-pill {
-        font-size: 11px;
-        font-weight: 600;
-        background: #EDF4FA;
-        color: var(--text-secondary, #3D5670);
-        padding: 3px 10px;
-        border-radius: 999px;
-    }
-
-    .floor-badge {
-        background-color: var(--brand-blue-deep, #003A63);
-        color: #FFFFFF;
-        font-weight: 600;
-    }
-
-    /* Ô tìm kiếm */
-    .search-box {
-        position: relative;
-        display: flex;
-        align-items: center;
-    }
-
-    .search-icon {
-        position: absolute;
-        left: 12px;
-        width: 16px;
-        height: 16px;
-        color: var(--text-muted, #698099);
-        pointer-events: none;
-    }
-
-    .search-input {
-        width: 100%;
-        padding: 9px 32px 9px 36px;
-        font-size: 13px;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        border-radius: 12px;
-        background: var(--surface-subtle, #F7FAFD);
-        color: var(--text-primary, #0B2540);
-        outline: none;
-        transition: all 0.2s ease;
-    }
-
-        .search-input:focus {
-            background: #FFFFFF;
-            border-color: var(--brand-blue, #0076BE);
-            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
-        }
-
-    .search-clear {
-        position: absolute;
-        right: 8px;
-        border: none;
-        background: var(--border-subtle, #DAE5F0);
-        color: var(--text-secondary, #3D5670);
-        width: 20px;
-        height: 20px;
-        border-radius: 50%;
-        font-size: 11px;
-        line-height: 1;
-        cursor: pointer;
-    }
-
-    /* Danh sách công trình bên trái */
-    .building-list {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        overflow-y: auto;
-        padding-right: 4px;
-    }
-
-    .building-item {
-        width: 100%;
-        text-align: left;
-        border: 1px solid transparent;
-        background: #FFFFFF;
-        padding: 8px 10px;
-        border-radius: 14px;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        transition: all 0.16s ease;
-        cursor: pointer;
-    }
-
-        .building-item:hover {
-            background: var(--surface-subtle, #F7FAFD);
-            border-color: var(--border-subtle, #DAE5F0);
-        }
-
-        .building-item.active {
-            background: var(--brand-blue-soft, #EBF5FC);
-            border-color: var(--brand-blue-border, #B3D9F2);
-            box-shadow: 0 2px 8px rgba(0, 118, 190, 0.1);
-        }
-
-    .building-thumb {
-        width: 48px;
-        height: 38px;
-        object-fit: cover;
-        border-radius: 10px;
-        flex-shrink: 0;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-    }
-
-    .b-name {
-        font-size: 13.5px;
-        font-weight: 600;
-        color: var(--text-primary, #0B2540);
-    }
-
-    .building-item.active .b-name {
-        color: var(--brand-blue-dark, #005A94);
-    }
-
-    .b-code {
-        font-size: 10.5px;
-        font-weight: 700;
-        padding: 1px 7px;
-        border-radius: 999px;
-        background: #EDF4FA;
-        color: var(--text-secondary, #3D5670);
-        flex-shrink: 0;
-    }
-
-    .building-item.active .b-code {
-        background: var(--brand-blue, #0076BE);
-        color: #FFFFFF;
-    }
-
-    .b-meta {
-        font-size: 11.5px;
-        color: var(--text-muted, #698099);
-        margin-top: 2px;
-    }
-
-    /* Trạng thái chưa chọn */
-    .empty-state-card {
-        min-height: 55vh;
-    }
-
-    .empty-icon {
-        width: 56px;
-        height: 56px;
-        border-radius: 18px;
-        background: var(--brand-blue-soft, #EBF5FC);
-        border: 1px solid var(--brand-blue-border, #B3D9F2);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 26px;
-    }
-
-    /* Ảnh xem trước & Form nhập liệu */
-    .preview-wrap {
-        border-radius: 16px;
-        overflow: hidden;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        background: var(--surface-subtle, #F7FAFD);
-    }
-
-    .preview-img {
-        width: 100%;
-        height: 195px;
-        object-fit: cover;
-        display: block;
-    }
-
-    .modern-label {
-        display: block;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--text-secondary, #3D5670);
-        margin-bottom: 5px;
-    }
-
-    .modern-input {
-        border-radius: 12px;
-        border: 1px solid var(--border-strong, #C4D5E6);
-        font-size: 13px;
-        padding: 8px 12px;
-        background-color: #FFFFFF;
-        color: var(--text-primary, #0B2540);
-    }
-
-        .modern-input:focus {
-            border-color: var(--brand-blue, #0076BE);
-            box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
-        }
-
-    .modern-btn {
-        border-radius: 12px;
-        padding: 8px 14px;
-        font-size: 13px;
-    }
-
-    .btn-soft-danger {
-        background: var(--brand-red-soft, #FEF2F2);
-        color: var(--brand-red, #E01A24);
-        border: 1px solid var(--brand-red-border, #FECACA);
-        transition: all 0.16s ease;
-    }
-
-        .btn-soft-danger:hover {
-            background: var(--brand-red, #E01A24);
-            color: #FFFFFF;
-            border-color: var(--brand-red, #E01A24);
-        }
-
-    .btn-xs {
-        font-size: 12px;
-        font-weight: 600;
-        padding: 3px 10px;
-    }
-
-    .soft-form-box {
-        background: var(--surface-subtle, #F7FAFD);
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        border-radius: 16px;
-        padding: 12px;
-    }
-
-    /* Danh sách khoa */
-    .dept-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        overflow-y: auto;
-        max-height: 295px;
-        padding-right: 4px;
-    }
-
-    .dept-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 10px;
-        background: var(--surface-subtle, #F7FAFD);
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        border-left: 3px solid var(--brand-blue, #0076BE);
-        border-radius: 14px;
-        padding: 10px 12px;
-    }
-
-    /* Hộp thoại xác nhận xóa */
-    .confirm-modal-backdrop {
-        background-color: rgba(0, 32, 58, 0.48);
-        backdrop-filter: blur(4px);
-        z-index: 1060;
-    }
-
-    .confirm-modal-content {
-        border-radius: 24px;
-        border: 1px solid var(--border-subtle, #DAE5F0);
-        box-shadow: 0 20px 45px rgba(0, 32, 58, 0.25);
-    }
-
-    .confirm-danger-icon {
-        width: 42px;
-        height: 42px;
-        border-radius: 14px;
-        background: var(--brand-red-soft, #FEF2F2);
-        color: var(--brand-red, #E01A24);
-        border: 1px solid var(--brand-red-border, #FECACA);
-        font-size: 20px;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-    }
-
-    .confirm-warning-box {
-        background: #FFF7ED;
-        color: #9A3412;
-        border: 1px solid #FED7AA;
-        border-radius: 14px;
-        padding: 10px 12px;
-    }
-
-    /* Thanh cuộn mảnh gọn */
-    .custom-scroll::-webkit-scrollbar {
-        width: 5px;
-    }
-
-    .custom-scroll::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    .custom-scroll::-webkit-scrollbar-thumb {
-        background: var(--border-strong, #C4D5E6);
-        border-radius: 999px;
-    }
-
-        .custom-scroll::-webkit-scrollbar-thumb:hover {
-            background: var(--text-muted, #698099);
-        }
-</style>
-
 @code {
     private List<BuildingInfo> buildings = new();
     private BuildingInfo? selectedBuilding;
@@ -831,6 +447,7 @@
         buildings = await db.Buildings
             .Include(b => b.Departments)
             .Include(b => b.Rooms)
+            .AsNoTracking()
             .OrderBy(b => b.Name)
             .ToListAsync();
 
@@ -841,14 +458,28 @@
         }
     }
 
-    private async Task SelectBuildingAsync(string featureId)
+    private async Task RefreshSelectedBuildingAsync(string featureId)
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        selectedBuilding = await db.Buildings
+        var fresh = await db.Buildings
             .Include(b => b.Departments)
             .Include(b => b.Rooms)
+            .AsNoTracking()
             .FirstOrDefaultAsync(b => b.FeatureId == featureId);
 
+        selectedBuilding = fresh;
+        if (fresh is not null)
+        {
+            var idx = buildings.FindIndex(b => b.FeatureId == featureId);
+            if (idx >= 0) buildings[idx] = fresh;
+            else buildings.Add(fresh);
+            buildings = buildings.OrderBy(b => b.Name).ToList();
+        }
+    }
+
+    private async Task SelectBuildingAsync(string featureId)
+    {
+        await RefreshSelectedBuildingAsync(featureId);
         newRoom = new BuildingRoom { FloorNumber = 1, RoomType = "Phòng học" };
     }
 
@@ -940,39 +571,18 @@
         isBusy = true;
         try
         {
-            var jsonPath = Path.Combine(Env.WebRootPath, "data", "campus-smart-map.json");
-            if (!File.Exists(jsonPath))
-            {
-                ShowMessage("Không tìm thấy file wwwroot/data/campus-smart-map.json", true);
-                return;
-            }
-
-            await using var stream = File.OpenRead(jsonPath);
-            using var doc = await JsonDocument.ParseAsync(stream);
-
+            var mapData = await MapDataService.GetMapDataAsync(forceReload: true);
             var jsonBuildings = new Dictionary<string, BuildingInfo>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var feature in doc.RootElement.GetProperty("features").EnumerateArray())
+            foreach (var seed in mapData.BuildingSeeds)
             {
-                if (!feature.TryGetProperty("properties", out var props)) continue;
-
-                var category = props.TryGetProperty("category", out var c) ? c.GetString() : "";
-                if (category is not ("building" or "yard" or "water" or "gate")) continue;
-
-                // Bỏ qua các ô sân phụ đã đặt isRoutable = false
-                var isRoutable = props.TryGetProperty("isRoutable", out var r) && r.ValueKind == JsonValueKind.True;
-                if (!isRoutable) continue;
-
-                var id = props.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(id)) continue;
-
-                jsonBuildings[id] = new BuildingInfo
+                jsonBuildings[seed.FeatureId] = new BuildingInfo
                 {
-                    FeatureId = id,
-                    Name = props.TryGetProperty("name", out var n) ? n.GetString() ?? id : id,
-                    Code = props.TryGetProperty("code", out var cd) ? cd.GetString() : null,
-                    Unit = props.TryGetProperty("unit", out var u) ? u.GetString() : null,
-                    Description = props.TryGetProperty("description", out var d) ? d.GetString() : null,
+                    FeatureId = seed.FeatureId,
+                    Name = seed.Name,
+                    Code = seed.Code,
+                    Unit = seed.Unit,
+                    Description = seed.Description,
                     ImageUrl = "/images/buildings/default.jpg"
                 };
             }
@@ -1076,8 +686,8 @@
                 await db.SaveChangesAsync();
             }
 
-            await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
-            ShowMessage($"Đã upload ảnh mới cho {selectedBuilding.Name}.");
+            await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
+            ShowMessage($"Đã upload ảnh mới cho {selectedBuilding?.Name}.");
         }
         catch (Exception ex)
         {
@@ -1106,7 +716,7 @@
                 await db.SaveChangesAsync();
             }
 
-            await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+            await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
             ShowMessage("Đã lưu thông tin tòa nhà.");
         }
         catch (Exception ex)
@@ -1165,7 +775,7 @@
 
         newDeptName = "";
         newDeptOffice = "";
-        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
         ShowMessage("Đã thêm khoa/đơn vị trực thuộc.");
     }
 
@@ -1179,7 +789,7 @@
             db.Departments.Remove(dept);
             await db.SaveChangesAsync();
         }
-        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
     }
 
     private async Task AddRoomAsync()
@@ -1215,7 +825,7 @@
 
         var currentFloor = newRoom.FloorNumber;
         newRoom = new BuildingRoom { FloorNumber = currentFloor, RoomType = newRoom.RoomType };
-        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
         ShowMessage($"Đã thêm phòng {roomCode} vào SQL Server.");
     }
 
@@ -1229,7 +839,7 @@
             db.Rooms.Remove(room);
             await db.SaveChangesAsync();
         }
-        await LoadAllBuildingsAsync(selectedBuilding.FeatureId);
+        await RefreshSelectedBuildingAsync(selectedBuilding.FeatureId);
     }
 
     private void TryDeleteOldImage(string? oldUrl)

@@ -23,10 +23,13 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
             .Where(e => !blockedRoadIds.Contains(e.Id))
             .ToList();
 
+        var modeLabelLower = TravelModeHelper.GetLabel(travelMode).ToLowerInvariant();
+
         if (availableEdges.Count == 0)
         {
             return RouteCalculationResult.Fail(
-                $"Tất cả các tuyến đường cho {GetTravelModeLabel(travelMode).ToLowerInvariant()} hiện đang bị chặn.");
+                $"Tất cả các tuyến đường cho {modeLabelLower} hiện đang bị chặn.",
+                RouteFailureReason.AllBlocked);
         }
 
         // Chiếu điểm A và điểm B lên ĐÚNG KHUNG ĐƯỜNG hợp lệ gần nhất (tuyến không đi vào trong tòa nhà)
@@ -36,21 +39,24 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
         if (startSnap is null || endSnap is null)
         {
             return RouteCalculationResult.Fail(
-                $"Không tìm thấy khung đường tiếp cận khả dụng cho {GetTravelModeLabel(travelMode).ToLowerInvariant()}.");
+                $"Không tìm thấy khung đường tiếp cận khả dụng cho {modeLabelLower}.",
+                RouteFailureReason.NoRoadAccess);
         }
 
         var computed = RunDijkstraOnSnappedGraph(startSnap, endSnap, availableEdges, graphNodes);
         if (computed is null)
         {
             return RouteCalculationResult.Fail(blockedRoadIds.Count > 0
-                ? $"Không tìm thấy tuyến {GetTravelModeLabel(travelMode).ToLowerInvariant()} khả dụng do các tuyến nối đã bị chặn."
-                : $"Không tìm thấy tuyến đường liên thông cho {GetTravelModeLabel(travelMode).ToLowerInvariant()}.");
+                ? $"Không tìm thấy tuyến {modeLabelLower} khả dụng do các tuyến nối đã bị chặn."
+                : $"Không tìm thấy tuyến đường liên thông cho {modeLabelLower}.",
+                RouteFailureReason.Unreachable);
         }
 
         if (computed.Coords.Count < 2)
         {
             return RouteCalculationResult.Fail(
-                $"Hai địa điểm đang dùng chung một điểm dừng trên khung đường {GetTravelModeLabel(travelMode).ToLowerInvariant()} (rất gần nhau). Hãy chuyển sang chế độ Đi bộ để xem lối đi nội khu.");
+                $"Hai địa điểm đang dùng chung một điểm dừng trên khung đường {modeLabelLower} (rất gần nhau). Hãy chuyển sang chế độ Đi bộ để xem lối đi nội khu.",
+                RouteFailureReason.SameSnappedPoint);
         }
 
         // Kiểm tra xem tuyến có phải đường vòng tránh đoạn bị chặn hay không
@@ -83,16 +89,16 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
 
             if (startWalkSnap is not null && startSnap.DistanceToBuildingMeters > startWalkSnap.DistanceToBuildingMeters + 14)
             {
-                notes.Add($"Xuất phát từ khung đường {GetTravelModeLabel(travelMode).ToLowerInvariant()} gần {startLoc.Name} nhất (cách ~{startSnap.DistanceToBuildingMeters:0} m).");
+                notes.Add($"Xuất phát từ khung đường {modeLabelLower} gần {startLoc.Name} nhất (cách ~{startSnap.DistanceToBuildingMeters:0} m).");
             }
             if (endWalkSnap is not null && endSnap.DistanceToBuildingMeters > endWalkSnap.DistanceToBuildingMeters + 14)
             {
-                notes.Add($"{endLoc.Name} nằm trong khu vực hạn chế {GetTravelModeLabel(travelMode).ToLowerInvariant()} — tuyến dừng trên khung đường gần nhất (cách ~{endSnap.DistanceToBuildingMeters:0} m).");
+                notes.Add($"{endLoc.Name} nằm trong khu vực hạn chế {modeLabelLower} — tuyến dừng trên khung đường gần nhất (cách ~{endSnap.DistanceToBuildingMeters:0} m).");
             }
         }
 
         var accessNote = notes.Count > 0 ? string.Join(" ", notes) : null;
-        var timeText = FormatEstimatedTime(computed.TotalDistanceMeters, travelMode);
+        var timeText = TravelModeHelper.FormatEstimatedTime(computed.TotalDistanceMeters, travelMode);
 
         var routeResult = new RouteResult(
             TotalDistanceMeters: computed.TotalDistanceMeters,
@@ -149,10 +155,10 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
             if (!graphNodes.TryGetValue(edge.From, out var p1) || !graphNodes.TryGetValue(edge.To, out var p2))
                 continue;
 
-            var ax = (p1[0] - loc.Lng) * 111320 * cosLat;
-            var ay = (p1[1] - loc.Lat) * 110720;
-            var bx = (p2[0] - loc.Lng) * 111320 * cosLat;
-            var by = (p2[1] - loc.Lat) * 110720;
+            var ax = (p1[0] - loc.Lng) * GeoMath.MetersPerDegLngAtEquator * cosLat;
+            var ay = (p1[1] - loc.Lat) * GeoMath.MetersPerDegLat;
+            var bx = (p2[0] - loc.Lng) * GeoMath.MetersPerDegLngAtEquator * cosLat;
+            var by = (p2[1] - loc.Lat) * GeoMath.MetersPerDegLat;
 
             var abx = bx - ax;
             var aby = by - ay;
@@ -287,7 +293,7 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
         foreach (var nid in pathNodes)
         {
             if (!nodeCoords.TryGetValue(nid, out var c)) continue;
-            if (coords.Count == 0 || ApproxMeters(coords[^1][0], coords[^1][1], c) >= 0.3)
+            if (coords.Count == 0 || GeoMath.ApproxMeters(coords[^1][0], coords[^1][1], c) >= 0.3)
             {
                 coords.Add(c);
             }
@@ -295,36 +301,5 @@ public class DijkstraAlgorithm : IShortestPathAlgorithm
 
         var junctionCount = pathNodes.Count(id => id != StartKey && id != EndKey);
         return new DijkstraPathOutput(dist[EndKey], coords, roadNames, usedEdgeIds, junctionCount);
-    }
-
-    private static string FormatEstimatedTime(double meters, string mode)
-    {
-        var speedMetersPerMin = mode switch
-        {
-            "car" => 380.0,       // ~23 km/h trong khuôn viên
-            "motorbike" => 300.0, // ~18 km/h trong khuôn viên
-            _ => 75.0             // ~4.5 km/h đi bộ
-        };
-
-        var totalSeconds = (int)Math.Round((meters / speedMetersPerMin) * 60.0);
-        if (totalSeconds < 60)
-            return $"~{Math.Max(10, totalSeconds)} giây";
-
-        var mins = Math.Max(1, (int)Math.Round(meters / speedMetersPerMin));
-        return $"~{mins} phút";
-    }
-
-    private static string GetTravelModeLabel(string mode) => mode switch
-    {
-        "car" => "Ô tô",
-        "motorbike" => "Xe máy",
-        _ => "Đi bộ"
-    };
-
-    private static double ApproxMeters(double lng1, double lat1, double[] coord2)
-    {
-        var dx = (coord2[0] - lng1) * 111320 * Math.Cos(lat1 * Math.PI / 180.0);
-        var dy = (coord2[1] - lat1) * 110720;
-        return Math.Sqrt(dx * dx + dy * dy);
     }
 }

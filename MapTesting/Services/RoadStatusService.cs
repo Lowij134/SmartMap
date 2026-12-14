@@ -20,13 +20,15 @@ public class RoadStatusService : IRoadStatusService
     };
 
     private readonly string _filePath;
+    private readonly ILogger<RoadStatusService> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private List<RoadStatusRecord>? _cache;
 
     public event Action? OnRoadStatusesChanged;
 
-    public RoadStatusService(IWebHostEnvironment env)
+    public RoadStatusService(IWebHostEnvironment env, ILogger<RoadStatusService> logger)
     {
+        _logger = logger;
         _filePath = Path.Combine(env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot"), "data", "road-statuses.json");
     }
 
@@ -94,9 +96,9 @@ public class RoadStatusService : IRoadStatusService
                 return;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // File lỗi -> coi như chưa có đường nào bị chặn
+            _logger.LogWarning(ex, "Không thể đọc file trạng thái đường {FilePath}", _filePath);
         }
 
         _cache = new List<RoadStatusRecord>();
