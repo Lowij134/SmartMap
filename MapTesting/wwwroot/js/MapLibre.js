@@ -975,5 +975,78 @@
             this.map.remove();
             this.map = null;
         }
+    },
+    
+
+    parkingMarkers: [],
+
+    setParkingStatuses: function (items) {
+        if (!this.map || !this.geojsonData) return;
+        this.parkingMarkers.forEach(m => m.remove());
+        this.parkingMarkers = [];
+
+        (items || []).forEach(p => {
+            const id = p.lotId || p.LotId;
+            const feature = (this.geojsonData.features || []).find(f => f.properties?.id === id);
+            const center = feature?.properties?.center;
+            if (!center) return;
+
+            const level = p.statusLevel || p.StatusLevel || 'open';
+            const badgeText = p.badgeText || p.BadgeText || '';
+            const detailText = p.detailText || p.DetailText || '';
+
+            const colors = level === 'closed'
+                ? { bg: '#334155', border: '#94A3B8' }
+                : level === 'full'
+                    ? { bg: '#DC2626', border: '#FECACA' }
+                    : level === 'nearly_full'
+                        ? { bg: '#D97706', border: '#FEF08A' }
+                        : { bg: '#16A34A', border: '#BBF7D0' };
+
+            const el = document.createElement('div');
+            el.textContent = badgeText;
+            el.title = detailText;
+            el.style.cssText =
+                `background:${colors.bg};color:#fff;border:2px solid ${colors.border};` +
+                'padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;' +
+                'white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.3);margin-top:-28px;cursor:pointer;';
+
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (this.dotNetHelper) {
+                    this.dotNetHelper.invokeMethodAsync('OnLocationSelected', id);
+                }
+            });
+
+            const marker = new maplibregl.Marker({ element: el }).setLngLat(center).addTo(this.map);
+            this.parkingMarkers.push(marker);
+        });
+    },
+
+    drawParkingRoute: function (driveCoords, walkCoords, mode) {
+        this.drawRoute(driveCoords, mode);
+
+        if (Array.isArray(walkCoords) && walkCoords.length >= 2) {
+            const parkCoord = walkCoords[0];
+            const pPin = document.createElement('div');
+            pPin.textContent = 'P';
+            pPin.style.cssText =
+                'width:26px;height:26px;border-radius:50%;background:#0076BE;color:#fff;' +
+                'font-weight:800;font-size:12px;display:flex;align-items:center;' +
+                'justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);';
+            this.routeMarkers.push(new maplibregl.Marker({ element: pPin }).setLngLat(parkCoord).addTo(this.map));
+
+            const combined = [...driveCoords, ...walkCoords.slice(1)];
+            if (this.map.getSource('route')) {
+                this.map.getSource('route').setData({
+                    type: 'FeatureCollection',
+                    features: [{
+                        type: 'Feature',
+                        properties: {},
+                        geometry: { type: 'LineString', coordinates: combined }
+                    }]
+                });
+            }
+        }
     }
 };

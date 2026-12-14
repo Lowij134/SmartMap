@@ -11,7 +11,7 @@ builder.Services.AddDbContextFactory<CampusDbContext>(options =>
 
 builder.Services.AddSingleton<IShortestPathAlgorithm, DijkstraAlgorithm>();
 builder.Services.AddSingleton<IRoadStatusService, RoadStatusService>();
-
+builder.Services.AddSingleton<IParkingService, ParkingService>();
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();

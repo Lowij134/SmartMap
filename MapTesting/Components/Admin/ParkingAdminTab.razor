@@ -1,0 +1,192 @@
+﻿@using MapTesting.Models
+@using MapTesting.Services
+@inject IParkingService ParkingService
+
+<div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="admin-subtitle">
+        Cập nhật sức chứa, mô phỏng xe vào/ra theo thời gian thực (Hash Table O(1) + Queue FIFO)
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-warning admin-pill-btn fw-semibold" @onclick="SimulateRushHourAsync">
+            ⚡ Giả lập giờ cao điểm
+        </button>
+        <button class="btn btn-primary admin-pill-btn fw-semibold shadow-sm" @onclick="SaveAllAsync">
+            💾 Lưu cấu hình bãi xe
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <div class="alert alert-success alert-dismissible fade show rounded-4 border-0 shadow-sm py-2 px-3 small mb-3">
+        @message
+        <button type="button" class="btn-close py-2" @onclick="() => message = null"></button>
+    </div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="row g-3">
+            @foreach (var lot in lots)
+            {
+                var status = lot.GetStatusLevel();
+                <div class="col-md-6">
+                    <div class="admin-card h-100 d-flex flex-column gap-3">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div>
+                                <h6 class="fw-bold mb-0 text-dark">@lot.Name</h6>
+                                <small class="text-muted">Mã: @lot.Code • Đối tượng: @lot.AllowedTarget</small>
+                            </div>
+                            <span class="badge rounded-pill px-3 py-1 @GetBadgeClass(status)">
+                                @GetStatusText(status)
+                            </span>
+                        </div>
+
+                        <!-- Khu vực Xe máy -->
+                        <div class="p-3 rounded-4 border bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fw-semibold small">🏍 Xe máy: <strong>@lot.MotorbikeOccupied / @lot.MotorbikeCapacity</strong> (Trống @lot.MotorbikeAvailable)</span>
+                                <div class="btn-group btn-group-sm">
+                                    <button class="btn btn-outline-secondary" @onclick='() => AdjustAsync(lot.LotId, "motorbike", -1)'>-1</button>
+                                    <button class="btn btn-primary" @onclick='() => AdjustAsync(lot.LotId, "motorbike", 1)'>+1 Vào</button>
+                                </div>
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <label class="small text-muted">Sức chứa tối đa</label>
+                                    <input type="number" min="0" class="form-control form-control-sm rounded-3" @bind="lot.MotorbikeCapacity" />
+                                </div>
+                                <div class="col-6">
+                                    <label class="small text-muted">Đang gửi</label>
+                                    <input type="number" min="0" max="@lot.MotorbikeCapacity" class="form-control form-control-sm rounded-3" @bind="lot.MotorbikeOccupied" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Khu vực Ô tô -->
+                        <div class="p-3 rounded-4 border bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fw-semibold small">🚗 Ô tô: <strong>@lot.CarOccupied / @lot.CarCapacity</strong> (Trống @lot.CarAvailable)</span>
+                                <div class="btn-group btn-group-sm">
+                                    <button class="btn btn-outline-secondary" @onclick='() => AdjustAsync(lot.LotId, "car", -1)'>-1</button>
+                                    <button class="btn btn-primary" @onclick='() => AdjustAsync(lot.LotId, "car", 1)'>+1 Vào</button>
+                                </div>
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <label class="small text-muted">Sức chứa tối đa</label>
+                                    <input type="number" min="0" class="form-control form-control-sm rounded-3" @bind="lot.CarCapacity" />
+                                </div>
+                                <div class="col-6">
+                                    <label class="small text-muted">Đang gửi</label>
+                                    <input type="number" min="0" max="@lot.CarCapacity" class="form-control form-control-sm rounded-3" @bind="lot.CarOccupied" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center pt-1">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="lock-@lot.LotId" @bind="lot.IsClosed" />
+                                <label class="form-check-label small fw-semibold text-danger" for="lock-@lot.LotId">
+                                    Tạm đóng bãi xe
+                                </label>
+                            </div>
+                            <input class="form-control form-control-sm rounded-3 w-50" placeholder="Ghi chú..." @bind="lot.Note" />
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Cột phải: Nhật ký Queue FIFO xe vào/ra -->
+    <div class="col-lg-4">
+        <div class="admin-card h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0 text-dark">📋 Nhật ký xe vào / ra (Queue)</h6>
+                <span class="badge bg-primary-subtle text-primary rounded-pill">@logs.Count lượt</span>
+            </div>
+
+            @if (logs.Count == 0)
+            {
+                <div class="text-muted small text-center py-4">
+                    Bấm <strong>+1 Vào</strong> hoặc <strong>-1</strong> ở các bãi xe để quan sát hàng đợi sự kiện cập nhật.
+                </div>
+            }
+            else
+            {
+                <div class="d-flex flex-column gap-2" style="max-height: 430px; overflow-y: auto;">
+                    @foreach (var log in logs)
+                    {
+                        <div class="p-2 px-3 rounded-3 border bg-light d-flex justify-content-between align-items-center small">
+                            <div>
+                                <div class="fw-semibold text-dark">@log.LotName</div>
+                                <div class="text-muted" style="font-size: 11px;">@log.VehicleLabel • @log.Timestamp.ToString("HH:mm:ss")</div>
+                            </div>
+                            <span class="badge @(log.ActionText.Contains("+") ? "bg-success" : "bg-secondary") rounded-pill">
+                                @log.ActionText
+                            </span>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<ParkingLotState> lots = new();
+    private IReadOnlyList<ParkingEventLog> logs = Array.Empty<ParkingEventLog>();
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        lots = (await ParkingService.GetAllLotsAsync()).ToList();
+        logs = ParkingService.GetRecentLogs();
+    }
+
+    private async Task AdjustAsync(string lotId, string vehicleType, int delta)
+    {
+        await ParkingService.RecordVehicleMovementAsync(lotId, vehicleType, delta);
+        await ReloadAsync();
+    }
+
+    private async Task SaveAllAsync()
+    {
+        await ParkingService.SaveLotsAsync(lots);
+        await ReloadAsync();
+        message = "Đã lưu trạng thái bãi đỗ xe và đồng bộ trực tiếp lên bản đồ người dùng.";
+    }
+
+    private async Task SimulateRushHourAsync()
+    {
+        if (lots.Count > 0)
+        {
+            lots[0].MotorbikeOccupied = lots[0].MotorbikeCapacity; // Đánh dấu 1 bãi đầy để test tự đổi hướng
+            lots[0].CarOccupied = lots[0].CarCapacity;
+        }
+        await SaveAllAsync();
+        message = "Đã giả lập giờ cao điểm (1 bãi đầy chỗ) — thử tìm đường bên trang Bản đồ để xem hệ thống tự đổi bãi!";
+    }
+
+    private static string GetBadgeClass(string status) => status switch
+    {
+        "closed" => "bg-dark text-white",
+        "full" => "bg-danger text-white",
+        "nearly_full" => "bg-warning text-dark",
+        _ => "bg-success text-white"
+    };
+
+    private static string GetStatusText(string status) => status switch
+    {
+        "closed" => "Tạm đóng",
+        "full" => "Hết chỗ",
+        "nearly_full" => "Sắp đầy",
+        _ => "Còn chỗ"
+    };
+}

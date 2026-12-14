@@ -12,6 +12,7 @@
 @inject IDbContextFactory<CampusDbContext> DbFactory
 @inject IShortestPathAlgorithm ShortestPathAlgorithm
 @inject IRoadStatusService RoadStatusService
+@inject IParkingService ParkingService
 @implements IAsyncDisposable
 
 <PageTitle>Bản đồ Khuôn viên - Học viện KT&amp;CN An ninh</PageTitle>
@@ -69,6 +70,32 @@
                     <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchText = ""'>✕</button>
                 }
             </div>
+
+            <!-- KHỐI THEO DÕI NHANH BÃI ĐỖ XE -->
+            @if (parkingLots.Count > 0)
+            {
+                <div class="p-2 rounded-4 border" style="background: #F7FAFD;">
+                    <div class="d-flex justify-content-between align-items-center mb-1 px-1">
+                        <span class="fw-bold text-uppercase" style="font-size: 10.5px; color: #003A63;">🅿️ Tình trạng bãi đỗ xe</span>
+                        <span class="text-muted" style="font-size: 10.5px;">Trực tiếp</span>
+                    </div>
+                    <div class="d-flex flex-column gap-1">
+                        @foreach (var lot in parkingLots)
+                        {
+                            var st = lot.GetStatusLevel();
+                            var badgeBg = st == "closed" ? "bg-dark" : st == "full" ? "bg-danger" : st == "nearly_full" ? "bg-warning text-dark" : "bg-success";
+                            <button type="button"
+                                    class="btn btn-sm bg-white border rounded-3 d-flex justify-content-between align-items-center px-2 py-1 text-start"
+                                    @onclick="() => FlyToParkingLotAsync(lot.LotId)">
+                                <span class="fw-semibold text-truncate" style="font-size: 12px; color: #0B2540;">@lot.Name</span>
+                                <span class="badge rounded-pill @badgeBg ms-1" style="font-size: 10.5px;">
+                                    @(lot.IsClosed ? "Đóng" : $"🏍 {lot.MotorbikeAvailable} • 🚗 {lot.CarAvailable}")
+                                </span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
 
             <div class="location-list custom-scroll flex-grow-1">
                 @foreach (var item in FilteredLocations)
@@ -164,7 +191,7 @@
                     </div>
                 </div>
 
-                <!-- Thông báo đường đang sửa / hỏng (Quản trị viên cập nhật, hệ thống tự động tránh) -->
+                <!-- Thông báo đường đang sửa / hỏng -->
                 @if (activeBlockedRoads.Count > 0)
                 {
                     <div class="block-panel">
@@ -188,7 +215,6 @@
                         </div>
                     </div>
                 }
-
 
                 <!-- Nút hành động -->
                 <div class="d-flex gap-2">
@@ -275,6 +301,54 @@
                         </div>
                     </div>
                 }
+
+                <!-- GỢI Ý BÃI ĐỖ XE TỐI ƯU (MIN-HEAP) KHI ĐI XE MÁY / Ô TÔ -->
+                @if (travelMode != "walk" && parkingRecommendations.Count > 0)
+                {
+                    <div class="route-result-card" style="border-top-color: #16A34A;">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-bold text-success" style="font-size: 13px;">
+                                🅿️ Gợi ý bãi đỗ xe (@GetTravelModeLabel(travelMode))
+                            </span>
+                            <span class="badge rounded-pill bg-success-subtle text-success" style="font-size: 10.5px;">
+                                Min-Heap
+                            </span>
+                        </div>
+                        <div class="mode-hint mb-2">
+                            Xếp hạng theo tổng quãng đường lái xe vào bãi + đi bộ tới tòa nhà:
+                        </div>
+
+                        <div class="d-flex flex-column gap-2">
+                            @for (int i = 0; i < parkingRecommendations.Count; i++)
+                            {
+                                var rec = parkingRecommendations[i];
+                                var avail = rec.Lot.GetAvailableForMode(travelMode);
+                                var isPicked = selectedParkingRec?.Lot.LotId == rec.Lot.LotId;
+
+                                <div class="p-2 rounded-3 border @(isPicked ? "border-success bg-success-subtle" : "bg-light")">
+                                    <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+                                        <span class="fw-bold text-dark text-truncate" style="font-size: 12.5px;">
+                                            #@(i + 1) @rec.Lot.Name
+                                        </span>
+                                        <span class="badge rounded-pill bg-success" style="font-size: 10.5px;">
+                                            Còn @avail chỗ
+                                        </span>
+                                    </div>
+                                    <div class="text-muted mb-2" style="font-size: 11px;">
+                                        @GetTravelModeIcon(travelMode) Lái xe: <strong>@rec.DriveDistanceMeters.ToString("0") m</strong>
+                                        • 🚶 Đi bộ tiếp: <strong>@rec.WalkDistanceMeters.ToString("0") m</strong>
+                                    </div>
+                                    <button type="button"
+                                            class="btn btn-sm @(isPicked ? "btn-success" : "btn-outline-success") w-100 rounded-pill fw-semibold"
+                                            style="font-size: 11.5px;"
+                                            @onclick="() => ApplyParkingRouteAsync(rec)">
+                                        @(isPicked ? "✓ Đang dẫn đường qua bãi này" : "Dẫn đường qua bãi đỗ này")
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
             </div>
         }
     </aside>
@@ -351,7 +425,6 @@
         border-radius: 22px;
     }
 
-    /* Sidebar nổi bo tròn */
     .campus-sidebar {
         width: 360px;
         min-width: 320px;
@@ -406,7 +479,6 @@
             box-shadow: 0 4px 10px rgba(0, 118, 190, 0.28);
         }
 
-    /* Segmented Pill Tabs */
     .segmented-tabs {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -454,7 +526,6 @@
         color: var(--brand-blue-dark, #005A94);
     }
 
-    /* Thanh tìm kiếm bo tròn */
     .search-box {
         position: relative;
         display: flex;
@@ -502,7 +573,6 @@
         cursor: pointer;
     }
 
-    /* Danh sách địa điểm dạng thẻ mềm */
     .location-list {
         display: flex;
         flex-direction: column;
@@ -573,9 +643,7 @@
         padding-left: 16px;
     }
 
-    /* Tab tìm đường: chọn phương tiện & chặn đường */
-    .mode-selector-wrap,
-    .block-panel {
+    .mode-selector-wrap, .block-panel {
         background: var(--surface-subtle, #F7FAFD);
         border: 1px solid var(--border-subtle, #DAE5F0);
         border-radius: 16px;
@@ -657,56 +725,12 @@
         font-weight: 700;
     }
 
-    .btn-clear-blocks {
-        border: none;
-        background: transparent;
-        color: var(--brand-red, #E01A24);
-        font-size: 11.5px;
-        font-weight: 700;
-        padding: 0 4px;
-        cursor: pointer;
-    }
-
-        .btn-clear-blocks:hover {
-            text-decoration: underline;
-        }
-
-    .btn-pick-road {
-        border: 1px dashed var(--brand-blue-border, #B3D9F2);
-        background: #FFFFFF;
-        color: var(--brand-blue-dark, #005A94);
-        font-size: 12px;
-        font-weight: 600;
-        padding: 7px 10px;
-        border-radius: 12px;
-        cursor: pointer;
-        transition: all 0.16s ease;
-    }
-
-        .btn-pick-road:hover {
-            background: var(--brand-blue-soft, #EBF5FC);
-            border-color: var(--brand-blue, #0076BE);
-        }
-
-        .btn-pick-road.active {
-            background: var(--brand-red-soft, #FEF2F2);
-            border: 1px solid var(--brand-red, #E01A24);
-            color: var(--brand-red-dark, #B9131C);
-            box-shadow: 0 2px 8px rgba(224, 26, 36, 0.14);
-        }
-
-    .blocked-chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-
     .blocked-chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         max-width: 100%;
-        padding: 4px 8px 4px 10px;
+        padding: 4px 10px;
         border-radius: 999px;
         background: var(--brand-red-soft, #FEF2F2);
         border: 1px solid var(--brand-red-border, #FECACA);
@@ -714,27 +738,6 @@
         font-size: 11.5px;
         font-weight: 600;
     }
-
-    .blocked-chip-remove {
-        border: none;
-        background: rgba(224, 26, 36, 0.14);
-        color: var(--brand-red-dark, #B9131C);
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        font-size: 10px;
-        line-height: 1;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        flex-shrink: 0;
-    }
-
-        .blocked-chip-remove:hover {
-            background: var(--brand-red, #E01A24);
-            color: #FFFFFF;
-        }
 
     .route-notice-detour {
         background: #FFFBEB;
@@ -756,44 +759,12 @@
         line-height: 1.35;
     }
 
-    .map-pick-banner {
-        position: absolute;
-        top: 14px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 12;
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        padding: 7px 10px 7px 14px;
-        border-radius: 999px;
-        background: rgba(185, 19, 28, 0.94);
-        color: #FFFFFF;
-        font-size: 12px;
-        box-shadow: 0 8px 22px rgba(185, 19, 28, 0.32);
-        backdrop-filter: blur(8px);
-        max-width: calc(100% - 24px);
-    }
-
-    .map-pick-done-btn {
-        border: none;
-        background: #FFFFFF;
-        color: var(--brand-red-dark, #B9131C);
-        font-size: 11.5px;
-        font-weight: 700;
-        padding: 4px 12px;
-        border-radius: 999px;
-        cursor: pointer;
-        flex-shrink: 0;
-    }
-
     .legend-divider {
         height: 1px;
         background: var(--border-subtle, #DAE5F0);
         margin: 6px 0;
     }
 
-    /* Tab tìm đường */
     .route-card {
         background: var(--surface-subtle, #F7FAFD);
         border: 1px solid var(--border-subtle, #DAE5F0);
@@ -890,7 +861,6 @@
         gap: 3px;
     }
 
-    /* Thanh cuộn mảnh gọn */
     .custom-scroll::-webkit-scrollbar {
         width: 5px;
     }
@@ -904,11 +874,6 @@
         border-radius: 999px;
     }
 
-        .custom-scroll::-webkit-scrollbar-thumb:hover {
-            background: var(--text-muted, #698099);
-        }
-
-    /* Khung bản đồ bo tròn */
     .campus-map-wrap {
         min-height: 500px;
         border-radius: 20px;
@@ -918,7 +883,6 @@
         background: #DCE7F2;
     }
 
-    /* Huy hiệu nổi trên góc trên-trái bản đồ */
     .map-brand-badge {
         position: absolute;
         top: 14px;
@@ -962,7 +926,6 @@
         color: var(--brand-blue, #0076BE);
     }
 
-    /* Cụm nút điều khiển nổi góc dưới-phải */
     .map-controls-stack {
         position: absolute;
         bottom: 16px;
@@ -1032,41 +995,6 @@
             border-left: 1px solid var(--border-subtle, #DAE5F0);
         }
 
-    /* Ghim Pin HTML */
-    .campus-pin {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        cursor: pointer;
-        transition: transform 0.15s ease;
-    }
-
-        .campus-pin:hover {
-            transform: scale(1.12);
-            z-index: 20;
-        }
-
-    .pin-badge {
-        background: rgba(255, 255, 255, 0.96);
-        color: var(--text-primary, #0B2540);
-        font-size: 11px;
-        font-weight: 700;
-        padding: 3px 9px;
-        border-radius: 999px;
-        box-shadow: 0 3px 8px rgba(0, 42, 74, 0.22);
-        white-space: nowrap;
-        margin-bottom: 4px;
-    }
-
-    .pin-dot {
-        width: 12px;
-        height: 12px;
-        border-radius: 50%;
-        border: 2px solid #FFFFFF;
-        box-shadow: 0 2px 6px rgba(0, 42, 74, 0.35);
-    }
-
-    /* Bảng chú giải nổi góc dưới-trái */
     .map-legend {
         position: absolute;
         bottom: 16px;
@@ -1098,13 +1026,7 @@
         font-weight: 600;
         padding: 2px 10px;
         border-radius: 999px;
-        transition: background-color 0.15s ease, color 0.15s ease;
     }
-
-        .legend-toggle-btn:hover {
-            background: var(--brand-blue-tint, #D7ECFA);
-            color: var(--brand-blue-deep, #003A63);
-        }
 
     .legend-item {
         display: flex;
@@ -1124,29 +1046,27 @@
     .legend-line {
         width: 22px;
         height: 0;
-        border-top: 3px dashed var(--brand-red, #E01A24);
         display: inline-block;
         flex-shrink: 0;
     }
 
-    .legend-line.legend-walk {
-        border-top: 3px dashed #E01A24;
-    }
+        .legend-line.legend-walk {
+            border-top: 3px dashed #E01A24;
+        }
 
-    .legend-line.legend-motorbike {
-        border-top: 3.5px solid #D97706;
-    }
+        .legend-line.legend-motorbike {
+            border-top: 3.5px solid #D97706;
+        }
 
-    .legend-line.legend-car {
-        border-top: 4px solid #0076BE;
-    }
+        .legend-line.legend-car {
+            border-top: 4px solid #0076BE;
+        }
 
-    .legend-line.legend-blocked {
-        border-top: 3.5px dashed #DC2626;
-        box-shadow: 0 0 0 2px #FEF08A;
-    }
+        .legend-line.legend-blocked {
+            border-top: 3.5px dashed #DC2626;
+            box-shadow: 0 0 0 2px #FEF08A;
+        }
 
-    /* Modal chi tiết bo tròn mềm mại */
     .campus-modal-backdrop {
         background-color: rgba(0, 32, 58, 0.5);
         backdrop-filter: blur(4px);
@@ -1250,6 +1170,37 @@
                         <p class="text-muted mb-4">@displayDesc</p>
                     }
 
+                    @if (selectedParkingDetail is not null)
+                    {
+                        <div class="p-3 rounded-4 border mb-4" style="background: #F0FDF4; border-color: #BBF7D0 !important;">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fw-bold text-success">🅿️ Thông tin Bãi đỗ xe thời gian thực</span>
+                                <span class="badge rounded-pill @(selectedParkingDetail.IsClosed ? "bg-dark" : "bg-success")">
+                                    @(selectedParkingDetail.IsClosed ? "Tạm đóng" : "Đang hoạt động")
+                                </span>
+                            </div>
+                            <div class="small text-muted mb-2">Đối tượng phục vụ: <strong>@selectedParkingDetail.AllowedTarget</strong></div>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <div class="p-2 rounded-3 bg-white border">
+                                        <div class="small text-muted">🏍 Chỗ trống Xe máy</div>
+                                        <div class="fw-bold text-primary fs-6">@selectedParkingDetail.MotorbikeAvailable / @selectedParkingDetail.MotorbikeCapacity</div>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="p-2 rounded-3 bg-white border">
+                                        <div class="small text-muted">🚗 Chỗ trống Ô tô</div>
+                                        <div class="fw-bold text-primary fs-6">@selectedParkingDetail.CarAvailable / @selectedParkingDetail.CarCapacity</div>
+                                    </div>
+                                </div>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(selectedParkingDetail.Note))
+                            {
+                                <div class="small text-danger mt-2">Ghi chú: @selectedParkingDetail.Note</div>
+                            }
+                        </div>
+                    }
+
                     @if (isLoadingDetails)
                     {
                         <div class="text-center py-4 text-muted">
@@ -1259,7 +1210,6 @@
                     }
                     else if (selectedBuildingDb is not null)
                     {
-                        <!-- 1. Khoa / Đơn vị trực thuộc -->
                         <div class="mb-4">
                             <h6 class="fw-bold text-uppercase small text-secondary mb-2">
                                 Khoa / Đơn vị trực thuộc (@selectedBuildingDb.Departments.Count)
@@ -1287,7 +1237,6 @@
                             }
                         </div>
 
-                        <!-- 2. Phân bổ phòng theo tầng -->
                         <div>
                             <h6 class="fw-bold text-uppercase small text-secondary mb-2">
                                 Sơ đồ phân bổ phòng (@selectedBuildingDb.Rooms.Count phòng)
@@ -1299,17 +1248,16 @@
                             else
                             {
                                 var floorGroups = selectedBuildingDb.Rooms
-                                    .GroupBy(r => r.FloorNumber)
-                                    .OrderBy(g => g.Key)
-                                    .ToList();
+                                .GroupBy(r => r.FloorNumber)
+                                .OrderBy(g => g.Key)
+                                .ToList();
 
                                 var currentFloor = selectedFloorNumber ?? floorGroups[0].Key;
                                 var roomsInFloor = floorGroups
-                                    .FirstOrDefault(g => g.Key == currentFloor)?
-                                    .OrderBy(r => r.RoomCode)
-                                    .ToList() ?? new List<BuildingRoom>();
+                                .FirstOrDefault(g => g.Key == currentFloor)?
+                                .OrderBy(r => r.RoomCode)
+                                .ToList() ?? new List<BuildingRoom>();
 
-                                <!-- Tab chọn tầng dạng pill -->
                                 <div class="d-flex flex-wrap gap-2 mb-3">
                                     @foreach (var grp in floorGroups)
                                     {
@@ -1321,7 +1269,6 @@
                                     }
                                 </div>
 
-                                <!-- Bảng danh sách phòng của tầng -->
                                 <div class="table-responsive border rounded-4 overflow-hidden">
                                     <table class="table table-sm table-hover align-middle mb-0 small">
                                         <thead class="table-light">
@@ -1358,7 +1305,7 @@
                     }
                 </div>
 
-                <!-- Footer: Các nút thao tác nhanh -->
+                <!-- Footer -->
                 <div class="modal-footer bg-light border-0 px-4 py-3 justify-content-between">
                     <div class="d-flex gap-2">
                         <button class="btn btn-success btn-sm rounded-pill px-3 fw-semibold" @onclick="() => SetAsStart(selectedLocation.Id)">
@@ -1375,6 +1322,7 @@
         </div>
     </div>
 }
+
 @code {
     private DotNetObjectReference<Test>? dotNetRef;
 
@@ -1386,27 +1334,30 @@
     private bool isNavigating;
     private string? loadError;
 
-    // Dữ liệu đọc từ campus-smart-map.json
     private List<LocationItem> locations = new();
     private Dictionary<string, double[]> graphNodes = new();
     private List<GraphEdgeDto> graphEdges = new();
 
-    // Dữ liệu địa điểm đang chọn & trạng thái Dialog
     private LocationItem? selectedLocation;
     private BuildingInfo? selectedBuildingDb;
     private int? selectedFloorNumber;
     private bool isLoadingDetails;
     private bool showDetailDialog;
 
-    // Trạng thái tìm đường & phương tiện & chặn đường
     private string startLocationId = "cong-1";
     private string endLocationId = "nha-an";
-    private string travelMode = "walk"; // "walk" | "motorbike" | "car"
+    private string travelMode = "walk";
     private readonly HashSet<string> blockedRoadIds = new(StringComparer.OrdinalIgnoreCase);
     private List<RoadStatusRecord> activeBlockedRoads = new();
     private bool isDisposed;
     private string? routeError;
     private RouteResult? routeResult;
+
+    // Dữ liệu bãi đỗ xe
+    private List<ParkingLotState> parkingLots = new();
+    private List<ParkingRecommendation> parkingRecommendations = new();
+    private ParkingRecommendation? selectedParkingRec;
+    private ParkingLotState? selectedParkingDetail;
 
     private IEnumerable<LocationItem> FilteredLocations => locations
         .Where(b => string.IsNullOrWhiteSpace(searchText)
@@ -1417,8 +1368,10 @@
     protected override async Task OnInitializedAsync()
     {
         RoadStatusService.OnRoadStatusesChanged += HandleRoadStatusesChanged;
+        ParkingService.OnParkingChanged += HandleParkingChanged;
         await LoadCampusJsonAsync();
         await LoadBlockedRoadsAsync();
+        parkingLots = (await ParkingService.GetAllLotsAsync()).ToList();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1428,6 +1381,7 @@
             dotNetRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("campusMapLibre.init", "maplibre-test", dotNetRef);
             await SyncBlockedRoadsToMapAsync();
+            await SyncParkingToMapAsync();
             await JS.InvokeVoidAsync("campusMapLibre.setTravelMode", travelMode);
         }
     }
@@ -1514,7 +1468,6 @@
         }
     }
 
-    // Bấm trong thanh danh sách bên trái -> CHỈ zoom tới đối tượng, không mở Dialog
     private async Task SelectLocationAsync(LocationItem item)
     {
         selectedLocation = item;
@@ -1522,10 +1475,7 @@
         await JS.InvokeVoidAsync("campusMapLibre.flyTo", item.Lng, item.Lat);
     }
 
-    private void CloseDetailDialog()
-    {
-        showDetailDialog = false;
-    }
+    private void CloseDetailDialog() => showDetailDialog = false;
 
     private async Task Toggle3DAsync()
     {
@@ -1540,15 +1490,8 @@
         is3D = true;
     }
 
-    private async Task RotateMapAsync(double deltaDeg)
-    {
-        await JS.InvokeVoidAsync("campusMapLibre.rotateBy", deltaDeg);
-    }
-
-    private async Task ZoomMapAsync(double deltaZoom)
-    {
-        await JS.InvokeVoidAsync("campusMapLibre.zoomBy", deltaZoom);
-    }
+    private async Task RotateMapAsync(double deltaDeg) => await JS.InvokeVoidAsync("campusMapLibre.rotateBy", deltaDeg);
+    private async Task ZoomMapAsync(double deltaZoom) => await JS.InvokeVoidAsync("campusMapLibre.zoomBy", deltaZoom);
 
     private async Task ResetNorthAsync()
     {
@@ -1558,12 +1501,7 @@
 
     private async Task StartNavigationAsync()
     {
-        var speedMps = travelMode switch
-        {
-            "car" => 24,
-            "motorbike" => 18,
-            _ => 11
-        };
+        var speedMps = travelMode switch { "car" => 24, "motorbike" => 18, _ => 11 };
         isNavigating = await JS.InvokeAsync<bool>("campusMapLibre.startNavigation", speedMps, travelMode);
     }
 
@@ -1598,9 +1536,7 @@
     {
         (startLocationId, endLocationId) = (endLocationId, startLocationId);
         if (routeResult is not null || !string.IsNullOrEmpty(routeError))
-        {
             await FindShortestPathAsync();
-        }
     }
 
     private async Task SetTravelModeAsync(string mode)
@@ -1610,9 +1546,7 @@
         await JS.InvokeVoidAsync("campusMapLibre.setTravelMode", travelMode);
 
         if (routeResult is not null || !string.IsNullOrEmpty(routeError))
-        {
             await FindShortestPathAsync();
-        }
     }
 
     private Task SwitchTabAsync(string tab)
@@ -1621,21 +1555,15 @@
         return Task.CompletedTask;
     }
 
-    private async Task FlyToRoadAsync(string roadId)
-    {
-        await JS.InvokeVoidAsync("campusMapLibre.flyToRoad", roadId);
-    }
+    private async Task FlyToRoadAsync(string roadId) => await JS.InvokeVoidAsync("campusMapLibre.flyToRoad", roadId);
 
-    // Nạp danh sách đường hỏng/đang sửa do Quản trị viên đã lưu (nguồn dữ liệu duy nhất)
     private async Task LoadBlockedRoadsAsync()
     {
         var saved = await RoadStatusService.GetBlockedRoadsAsync();
         activeBlockedRoads = saved.ToList();
         blockedRoadIds.Clear();
         foreach (var r in activeBlockedRoads)
-        {
             blockedRoadIds.Add(r.RoadId);
-        }
     }
 
     private async Task SyncBlockedRoadsToMapAsync()
@@ -1647,11 +1575,9 @@
                 .ToArray();
             await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
         }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch { }
     }
 
-    // Quản trị viên vừa lưu -> cập nhật bản đồ & tự tính lại tuyến (thuật toán tự bỏ qua đường bị chặn)
     private void HandleRoadStatusesChanged()
     {
         _ = InvokeAsync(async () =>
@@ -1661,25 +1587,22 @@
             {
                 await LoadBlockedRoadsAsync();
                 await SyncBlockedRoadsToMapAsync();
-
                 if (routeResult is not null || !string.IsNullOrEmpty(routeError))
-                {
                     await FindShortestPathAsync();
-                }
-
                 StateHasChanged();
             }
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch { }
         });
     }
 
-    // ==================== THUẬT TOÁN DIJKSTRA (C#) ====================
+    // ==================== THUẬT TOÁN DIJKSTRA + GỢI Ý BÃI ĐỖ XE ====================
     private async Task FindShortestPathAsync()
     {
         routeError = null;
         routeResult = null;
         isNavigating = false;
+        selectedParkingRec = null;
+        parkingRecommendations.Clear();
 
         if (string.IsNullOrWhiteSpace(startLocationId) || string.IsNullOrWhiteSpace(endLocationId))
         {
@@ -1714,56 +1637,100 @@
 
         routeResult = calculation.Route;
         await JS.InvokeVoidAsync("campusMapLibre.drawRoute", calculation.Coords, travelMode);
+
+        if (travelMode is "motorbike" or "car")
+        {
+            parkingRecommendations = await ParkingService.RecommendBestParkingAsync(
+                startLoc, endLoc, travelMode, locations, graphNodes, graphEdges, blockedRoadIds);
+        }
     }
-
-    private static string GetTravelModeLabel(string mode) => mode switch
-    {
-        "car" => "Ô tô",
-        "motorbike" => "Xe máy",
-        _ => "Đi bộ"
-    };
-
-    private static string GetTravelModeIcon(string mode) => mode switch
-    {
-        "car" => "🚗",
-        "motorbike" => "🏍",
-        _ => "🚶"
-    };
-
-    private static string GetTravelModeDescription(string mode) => mode switch
-    {
-        "car" => "Chỉ di chuyển trên đường ngoài, các trục chính và trục Bắc Sân điều lệnh.",
-        "motorbike" => "Đi được đường trục chính và đường nội bộ khu Hành chính, khu E, Nam Nhà ăn.",
-        _ => "Đi được tất cả tuyến đường, lối tắt qua sân chào cờ và hành lang giữa các tòa nhà."
-    };
 
     private async Task ClearRouteAsync()
     {
         routeResult = null;
         routeError = null;
         isNavigating = false;
+        parkingRecommendations.Clear();
+        selectedParkingRec = null;
         await JS.InvokeVoidAsync("campusMapLibre.clearRoute");
     }
 
-    // Chỉ khi click trực tiếp vào công trình hoặc ghim trên bản đồ -> mở Dialog
     [JSInvokable]
     public async Task OnLocationSelected(string id)
     {
         selectedLocation = locations.FirstOrDefault(b => b.Id == id);
         if (selectedLocation is not null)
         {
+            selectedParkingDetail = await ParkingService.GetLotByIdAsync(id);
             showDetailDialog = true;
             await InvokeAsync(StateHasChanged);
             await LoadBuildingDetailsFromDbAsync(id);
         }
         else
         {
+            selectedParkingDetail = null;
             selectedBuildingDb = null;
             selectedFloorNumber = null;
         }
 
         await InvokeAsync(StateHasChanged);
     }
+
+    private async Task SyncParkingToMapAsync()
+    {
+        try
+        {
+            var payload = parkingLots.Select(p => new ParkingMapPayload(
+                LotId: p.LotId,
+                BadgeText: p.IsClosed ? $"🅿️ {p.Code}: Đóng" : $"🅿️ {p.Code}: {p.MotorbikeAvailable} xe máy • {p.CarAvailable} ô tô",
+                StatusLevel: p.GetStatusLevel(),
+                DetailText: $"{p.Name} ({p.AllowedTarget}) - Trống {p.MotorbikeAvailable}/{p.MotorbikeCapacity} xe máy, {p.CarAvailable}/{p.CarCapacity} ô tô"
+            )).ToArray();
+
+            await JS.InvokeVoidAsync("campusMapLibre.setParkingStatuses", new object[] { payload });
+        }
+        catch { }
+    }
+
+    private async Task ApplyParkingRouteAsync(ParkingRecommendation rec)
+    {
+        selectedParkingRec = rec;
+        isNavigating = false;
+        await JS.InvokeVoidAsync("campusMapLibre.drawParkingRoute", rec.DriveCoords, rec.WalkCoords, travelMode);
+    }
+
+    private async Task FlyToParkingLotAsync(string lotId)
+    {
+        var loc = locations.FirstOrDefault(x => x.Id == lotId);
+        if (loc is not null)
+            await SelectLocationAsync(loc);
+    }
+
+    private void HandleParkingChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            try
+            {
+                parkingLots = (await ParkingService.GetAllLotsAsync()).ToList();
+                await SyncParkingToMapAsync();
+                if (routeResult is not null && travelMode is "motorbike" or "car")
+                    await FindShortestPathAsync();
+                StateHasChanged();
+            }
+            catch { }
+        });
+    }
+
+    private static string GetTravelModeLabel(string mode) => mode switch { "car" => "Ô tô", "motorbike" => "Xe máy", _ => "Đi bộ" };
+    private static string GetTravelModeIcon(string mode) => mode switch { "car" => "🚗", "motorbike" => "🏍", _ => "🚶" };
+    private static string GetTravelModeDescription(string mode) => mode switch
+    {
+        "car" => "Chỉ di chuyển trên đường ngoài, các trục chính và trục Bắc Sân điều lệnh.",
+        "motorbike" => "Đi được đường trục chính và đường nội bộ khu Hành chính, khu E, Nam Nhà ăn.",
+        _ => "Đi được tất cả tuyến đường, lối tắt qua sân chào cờ và hành lang giữa các tòa nhà."
+    };
 
     private static string GetCategoryLabel(string category) => category switch
     {
@@ -1775,20 +1742,6 @@
         _ => category
     };
 
-    public async ValueTask DisposeAsync()
-    {
-        isDisposed = true;
-        RoadStatusService.OnRoadStatusesChanged -= HandleRoadStatusesChanged;
-
-        try
-        {
-            await JS.InvokeVoidAsync("campusMapLibre.dispose", "maplibre-test");
-        }
-        catch { }
-
-        dotNetRef?.Dispose();
-    }
-
     private static string GetCategoryColor(string category) => category switch
     {
         "building" => "#0076BE",
@@ -1799,7 +1752,16 @@
         _ => "#94A3B8"
     };
 
-    // ==================== DTO & MODEL ====================
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        RoadStatusService.OnRoadStatusesChanged -= HandleRoadStatusesChanged;
+        ParkingService.OnParkingChanged -= HandleParkingChanged;
+
+        try { await JS.InvokeVoidAsync("campusMapLibre.dispose", "maplibre-test"); } catch { }
+        dotNetRef?.Dispose();
+    }
+
     private class MapJsonRoot
     {
         public RoutingGraphDto? RoutingGraph { get; set; }

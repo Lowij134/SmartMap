@@ -1,6 +1,7 @@
 @page "/admin"
 @page "/adminbuilding"
 @page "/adminroads"
+@page "/adminparking"
 @rendermode InteractiveServer
 @using MapTesting.Components.Admin
 @inject NavigationManager Nav
@@ -8,14 +9,13 @@
 <PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
 
 <div class="admin-shell p-3">
-    <!-- ==================== THANH TIÊU ĐỀ & CHUYỂN TAB QUẢN TRỊ ==================== -->
     <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div class="d-flex align-items-center gap-3">
             <span class="brand-accent-bar" aria-hidden="true"></span>
             <div>
                 <h5 class="fw-bold mb-0 admin-title">Quản trị Hệ thống</h5>
                 <div class="admin-subtitle">
-                    Quản lý tòa nhà, khoa/phòng học và trạng thái tuyến đường trên bản đồ
+                    Quản lý tòa nhà, khoa/phòng học, tuyến đường và bãi đỗ xe trên bản đồ
                 </div>
             </div>
         </div>
@@ -36,6 +36,13 @@
                         @onclick='() => activeTab = "roads"'>
                     🚧 Tuyến đường &amp; Sự cố
                 </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "parking")"
+                        class="admin-main-tab @(activeTab == "parking" ? "active" : "")"
+                        @onclick='() => activeTab = "parking"'>
+                    🅿️ Bãi đỗ xe
+                </button>
             </div>
 
             <a href="/" class="btn btn-light border admin-pill-btn text-secondary fw-semibold">
@@ -44,14 +51,17 @@
         </div>
     </header>
 
-    <!-- ==================== NỘI DUNG TAB ĐANG CHỌN ==================== -->
     @if (activeTab == "buildings")
     {
         <BuildingAdminTab />
     }
-    else
+    else if (activeTab == "roads")
     {
         <RoadAdminTab />
+    }
+    else
+    {
+        <ParkingAdminTab />
     }
 </div>
 
@@ -149,9 +159,7 @@
     protected override void OnInitialized()
     {
         var path = new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant();
-        if (path == "/adminroads")
-        {
-            activeTab = "roads";
-        }
+        if (path == "/adminroads") activeTab = "roads";
+        else if (path == "/adminparking") activeTab = "parking";
     }
 }
