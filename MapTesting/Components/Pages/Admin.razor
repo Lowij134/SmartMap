@@ -8,6 +8,9 @@
 
 <PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
 
+<AdminAuthGate>
+    @* Toàn bộ khối HTML/Razor "Quản trị Hệ thống" của trang Admin nằm bên trong cặp thẻ này *@
+
 <div class="admin-shell p-3">
     <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div class="d-flex align-items-center gap-3">
@@ -75,3 +78,4 @@
         else if (path == "/adminparking") activeTab = "parking";
     }
 }
+</AdminAuthGate>

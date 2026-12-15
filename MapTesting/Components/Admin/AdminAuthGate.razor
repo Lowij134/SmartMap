@@ -1,0 +1,396 @@
+﻿@inject AdminAuthService AuthService
+@inject NavigationManager Nav
+
+@if (!AuthService.IsAuthenticated)
+{
+    <div class="auth-gate-backdrop">
+        <div class="auth-gate-card">
+            <div class="auth-gate-brand">
+                <div class="auth-gate-shield">🛡️</div>
+                <div>
+                    <span class="auth-gate-org">HV KỸ THUẬT &amp; CÔNG NGHỆ AN NINH</span>
+                    <h2 class="auth-gate-title">Cổng Xác Thực Quản Trị Viên</h2>
+                </div>
+            </div>
+
+            <p class="auth-gate-subtitle">
+                Khu vực dành riêng cho cán bộ điều hành bản đồ số khuôn viên. Vui lòng nhập mật khẩu quản trị để mở quyền cập nhật địa điểm, cấm đường, cảnh báo giờ cao điểm và tiếp nhận khẩn cấp.
+            </p>
+
+            <div class="auth-role-compare">
+                <div class="auth-role-box is-user">
+                    <span class="auth-role-tag">Người dùng thường</span>
+                    <span>Xem bản đồ 2D/3D, tìm đường, nhận lưu ý &amp; gửi báo khẩn cấp</span>
+                </div>
+                <div class="auth-role-box is-admin">
+                    <span class="auth-role-tag">Quản trị viên</span>
+                    <span>Sửa/tạo điểm đến &amp; ảnh, cấm đường kèm lý do, bật giờ cao điểm, điều phối trực ban</span>
+                </div>
+            </div>
+
+            <div class="auth-form-group">
+                <label class="auth-label">Tên hiển thị cán bộ trực (tùy chọn)</label>
+                <input type="text"
+                       class="auth-input"
+                       @bind="operatorNameInput"
+                       placeholder="Ví dụ: Trực ban Điều hành / Quản trị hệ thống" />
+            </div>
+
+            <div class="auth-form-group">
+                <label class="auth-label">Mật khẩu quản trị *</label>
+                <div class="auth-pass-wrap">
+                    <input type="@(showPassword ? "text" : "password")"
+                           class="auth-input @(hasError ? "is-invalid" : "")"
+                           @bind="passwordInput"
+                           @bind:event="oninput"
+                           @onkeydown="HandleKeyDown"
+                           placeholder="Nhập mật khẩu quản trị..." />
+                    <button type="button"
+                            class="auth-eye-btn"
+                            @onclick="() => showPassword = !showPassword"
+                            title="@(showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu")">
+                        @(showPassword ? "🙈" : "👁️")
+                    </button>
+                </div>
+                @if (hasError)
+                {
+                    <div class="auth-error-msg">Mật khẩu quản trị chưa chính xác. Vui lòng kiểm tra lại.</div>
+                }
+            </div>
+
+            <div class="auth-actions">
+                <button type="button" class="auth-btn-primary" @onclick="SubmitLogin">
+                    Mở quyền Quản trị viên
+                </button>
+                <button type="button" class="auth-btn-secondary" @onclick='() => Nav.NavigateTo("/")'>
+                    ← Về bản đồ người dùng
+                </button>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <div class="admin-session-bar">
+        <div class="admin-session-left">
+            <span class="admin-role-pill">🔐 QUYỀN QUẢN TRỊ VIÊN</span>
+            <span class="admin-session-name">@AuthService.AdminDisplayName</span>
+            @if (AuthService.AuthenticatedAt.HasValue)
+            {
+                <span class="admin-session-time">• Kích hoạt lúc @AuthService.AuthenticatedAt.Value.ToString("HH:mm")</span>
+            }
+        </div>
+        <div class="admin-session-right">
+            <a href="/" class="admin-link-btn">🗺️ Xem bản đồ User</a>
+            <button type="button" class="admin-logout-btn" @onclick="HandleLogout">
+                Khóa quyền / Đăng xuất
+            </button>
+        </div>
+    </div>
+
+    @ChildContent
+}
+
+<style>
+    .auth-gate-backdrop {
+        min-height: calc(100vh - 76px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: radial-gradient(circle at top right, #e0ecff 0%, #f4f7fb 55%, #eef2f7 100%);
+    }
+
+    .auth-gate-card {
+        width: 100%;
+        max-width: 520px;
+        background: #ffffff;
+        border: 1px solid #dbe4f0;
+        border-radius: 20px;
+        padding: 32px;
+        box-shadow: 0 20px 45px rgba(15, 39, 77, 0.10);
+    }
+
+    .auth-gate-brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 14px;
+    }
+
+    .auth-gate-shield {
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, #133b7c, #1d5bbf);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 24px;
+        box-shadow: 0 8px 18px rgba(19, 59, 124, 0.25);
+        flex-shrink: 0;
+    }
+
+    .auth-gate-org {
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #2563eb;
+        text-transform: uppercase;
+    }
+
+    .auth-gate-title {
+        margin: 2px 0 0;
+        font-size: 22px;
+        font-weight: 800;
+        color: #0f274d;
+    }
+
+    .auth-gate-subtitle {
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #4b5e7a;
+        margin-bottom: 18px;
+    }
+
+    .auth-role-compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 20px;
+    }
+
+    .auth-role-box {
+        padding: 10px 12px;
+        border-radius: 12px;
+        font-size: 12px;
+        line-height: 1.45;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .auth-role-box.is-user {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+    }
+
+    .auth-role-box.is-admin {
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        color: #1e3a8a;
+    }
+
+    .auth-role-tag {
+        font-weight: 700;
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+
+    .auth-form-group {
+        margin-bottom: 14px;
+    }
+
+    .auth-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: #1e293b;
+        margin-bottom: 6px;
+    }
+
+    .auth-pass-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+    .auth-input {
+        width: 100%;
+        padding: 11px 14px;
+        border: 1.5px solid #cbd5e1;
+        border-radius: 12px;
+        font-size: 14px;
+        color: #0f172a;
+        background: #f8fafc;
+        transition: all 0.18s ease;
+    }
+
+    .auth-input:focus {
+        outline: none;
+        background: #ffffff;
+        border-color: #1d5bbf;
+        box-shadow: 0 0 0 3px rgba(29, 91, 191, 0.15);
+    }
+
+    .auth-input.is-invalid {
+        border-color: #dc2626;
+        background: #fef2f2;
+    }
+
+    .auth-eye-btn {
+        position: absolute;
+        right: 10px;
+        border: none;
+        background: transparent;
+        cursor: pointer;
+        font-size: 16px;
+        padding: 4px 6px;
+    }
+
+    .auth-error-msg {
+        margin-top: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #dc2626;
+    }
+
+    .auth-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 20px;
+    }
+
+    .auth-btn-primary {
+        width: 100%;
+        padding: 12px 16px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #133b7c, #1d5bbf);
+        color: #ffffff;
+        font-size: 14.5px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(29, 91, 191, 0.25);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .auth-btn-primary:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 10px 24px rgba(29, 91, 191, 0.32);
+    }
+
+    .auth-btn-secondary {
+        width: 100%;
+        padding: 10px 14px;
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        background: #ffffff;
+        color: #475569;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .auth-btn-secondary:hover {
+        background: #f8fafc;
+    }
+
+    .admin-session-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 18px;
+        margin-bottom: 16px;
+        border-radius: 14px;
+        background: linear-gradient(90deg, #0f2c59, #19458a);
+        color: #ffffff;
+        box-shadow: 0 6px 18px rgba(15, 44, 89, 0.16);
+    }
+
+    .admin-session-left, .admin-session-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .admin-role-pill {
+        background: rgba(255, 255, 255, 0.16);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+    }
+
+    .admin-session-name {
+        font-weight: 700;
+        font-size: 13.5px;
+    }
+
+    .admin-session-time {
+        font-size: 12.5px;
+        color: #cbd5e1;
+    }
+
+    .admin-link-btn {
+        padding: 6px 12px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        text-decoration: none;
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+
+    .admin-link-btn:hover {
+        background: rgba(255, 255, 255, 0.24);
+        color: #ffffff;
+    }
+
+    .admin-logout-btn {
+        padding: 6px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        background: transparent;
+        color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .admin-logout-btn:hover {
+        background: #dc2626;
+        border-color: #dc2626;
+    }
+</style>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private string passwordInput = "";
+    private string operatorNameInput = "";
+    private bool showPassword = false;
+    private bool hasError = false;
+
+    private void SubmitLogin()
+    {
+        hasError = !AuthService.Login(passwordInput, operatorNameInput);
+        if (!hasError)
+        {
+            passwordInput = "";
+        }
+    }
+
+    private void HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            SubmitLogin();
+        }
+    }
+
+    private void HandleLogout()
+    {
+        AuthService.Logout();
+    }
+}
