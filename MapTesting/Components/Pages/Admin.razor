@@ -5,8 +5,12 @@
 @rendermode InteractiveServer
 @using MapTesting.Components.Admin
 @inject NavigationManager Nav
+@inject AdminOpsService OpsService
 
 <PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
+
+<AdminAuthGate>
+    @* Toàn bộ khối HTML/Razor "Quản trị Hệ thống" của trang Admin nằm bên trong cặp thẻ này *@
 
 <div class="admin-shell p-3">
     <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
@@ -53,6 +57,7 @@
 
     @if (activeTab == "buildings")
     {
+        <DestinationAdminSection />
         <BuildingAdminTab />
     }
     else if (activeTab == "roads")
@@ -63,15 +68,30 @@
     {
         <ParkingAdminTab />
     }
-</div>
+    </div>
+</AdminAuthGate>
 
 @code {
     private string activeTab = "buildings";
 
     protected override void OnInitialized()
     {
+        base.OnInitialized();
+
         var path = new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant();
         if (path == "/adminroads") activeTab = "roads";
         else if (path == "/adminparking") activeTab = "parking";
+
+        OpsService.OnOpsChanged += HandleOpsChanged;
+    }
+
+    private void HandleOpsChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        OpsService.OnOpsChanged -= HandleOpsChanged;
     }
 }

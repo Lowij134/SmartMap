@@ -8,11 +8,12 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContextFactory<CampusDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
-
+builder.Services.AddScoped<AdminAuthService>();
 builder.Services.AddSingleton<ICampusMapDataService, CampusMapDataService>();
 builder.Services.AddSingleton<IShortestPathAlgorithm, DijkstraAlgorithm>();
 builder.Services.AddSingleton<IRoadStatusService, RoadStatusService>();
 builder.Services.AddSingleton<IParkingService, ParkingService>();
+builder.Services.AddSingleton<AdminOpsService>();
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();

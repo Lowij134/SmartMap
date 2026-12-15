@@ -1,0 +1,448 @@
+﻿@inject AdminOpsService OpsService
+
+<div class="dest-admin-card mb-4">
+    <div class="dest-admin-header">
+        <div>
+            <span class="dest-badge">ĐIỀU HÀNH ĐIỂM ĐẾN &amp; HÌNH ẢNH</span>
+            <h5 class="dest-title">Thêm điểm đến mới &amp; Cập nhật thông tin, hình ảnh bản đồ</h5>
+            <p class="dest-sub">
+                Tạo điểm đến mới xuất hiện trên bản đồ khuôn viên hoặc bổ sung hình ảnh thực tế, mô tả chức năng và đầu mối trực ban cho từng vị trí.
+            </p>
+        </div>
+        <div class="dest-header-actions">
+            <button type="button" class="btn btn-primary btn-sm px-3 rounded-pill fw-semibold" @onclick="StartCreateNew">
+                + Thêm điểm đến mới
+            </button>
+        </div>
+    </div>
+
+    <div class="row g-4 mt-1">
+        <!-- Cột trái: Form thêm mới / chỉnh sửa điểm đến -->
+        <div class="col-lg-7">
+            <div class="dest-form-box">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="fw-bold text-primary">
+                        @(isEditingExisting ? $"✏️ Đang chỉnh sửa: {editingItem.Name}" : "✨ Tạo điểm đến mới trên bản đồ")
+                    </span>
+                    @if (isEditingExisting)
+                    {
+                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill" @onclick="StartCreateNew">
+                            Hủy sửa / Tạo mới
+                        </button>
+                    }
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold small">Mã ký hiệu *</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.Code" placeholder="VD: D12, C3, KTX-A" />
+                    </div>
+                    <div class="col-md-8">
+                        <label class="form-label fw-semibold small">Tên điểm đến trên bản đồ *</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.Name" placeholder="VD: Trung tâm Thực hành Công nghệ số" />
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">Phân loại khu vực</label>
+                        <select class="form-select form-select-sm" @bind="editingItem.Category">
+                            <option value="Khu Hành chính / Hiệu bộ">Khu Hành chính / Hiệu bộ</option>
+                            <option value="Khu Giảng đường">Khu Giảng đường</option>
+                            <option value="Nhà ăn / Dịch vụ">Nhà ăn / Dịch vụ</option>
+                            <option value="Bệnh xá / Y tế">Bệnh xá / Y tế</option>
+                            <option value="Cổng ra vào">Cổng ra vào</option>
+                            <option value="Bãi đỗ xe">Bãi đỗ xe</option>
+                            <option value="Ký túc xá / Nội trú">Ký túc xá / Nội trú</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">Quy mô / Kết cấu</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.FloorOrCapacityInfo" placeholder="VD: 5 tầng • 20 phòng thực hành" />
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold small">Tọa độ X (0–1000)</label>
+                        <input type="number" step="1" min="0" max="1000" class="form-control form-control-sm" @bind="editingItem.MapX" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold small">Tọa độ Y (0–1000)</label>
+                        <input type="number" step="1" min="0" max="1000" class="form-control form-control-sm" @bind="editingItem.MapY" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold small">Giờ hoạt động</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.OpeningHours" placeholder="06:30 - 21:30" />
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">Cán bộ / Bộ phận trực ban</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.DutyOfficerName" placeholder="VD: Trực ban Khu giảng đường D" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">SĐT trực ban hỗ trợ</label>
+                        <input class="form-control form-control-sm" @bind="editingItem.DutyPhone" placeholder="VD: 0912.345.678" />
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label fw-semibold small">Thông tin giới thiệu &amp; Chức năng điểm đến</label>
+                        <textarea rows="2" class="form-control form-control-sm" @bind="editingItem.Description"
+                                  placeholder="Mô tả vị trí, các khoa/phòng làm việc, lưu ý cho sinh viên và khách đến liên hệ..."></textarea>
+                    </div>
+
+                    <!-- Upload ảnh đại diện -->
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">Ảnh đại diện chính</label>
+                        <InputFile OnChange="HandleCoverUpload" accept="image/*" class="form-control form-control-sm" />
+                        @if (!string.IsNullOrWhiteSpace(editingItem.CoverImageUrl))
+                        {
+                            <div class="dest-cover-preview mt-2">
+                                <img src="@editingItem.CoverImageUrl" alt="Ảnh đại diện" />
+                                <button type="button" class="btn-remove-img" @onclick="() => editingItem.CoverImageUrl = null">✕</button>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Upload nhiều ảnh thực tế -->
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small">Ảnh bổ sung (có thể chọn nhiều ảnh)</label>
+                        <InputFile OnChange="HandleGalleryUpload" accept="image/*" multiple class="form-control form-control-sm" />
+                        @if (editingItem.GalleryImageUrls.Count > 0)
+                        {
+                            <div class="dest-gallery-grid mt-2">
+                                @foreach (var imgUrl in editingItem.GalleryImageUrls.ToList())
+                                {
+                                    <div class="dest-thumb">
+                                        <img src="@imgUrl" alt="Ảnh bổ sung" />
+                                        <button type="button" class="btn-remove-img" @onclick="() => editingItem.GalleryImageUrls.Remove(imgUrl)">✕</button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(statusMessage))
+                {
+                    <div class="alert @(statusIsError ? "alert-danger" : "alert-success") py-2 px-3 mt-3 mb-0 small fw-semibold">
+                        @statusMessage
+                    </div>
+                }
+
+                <div class="d-flex justify-content-end gap-2 mt-3">
+                    <button type="button" class="btn btn-primary px-4 rounded-pill fw-semibold" disabled="@isUploading" @onclick="SaveDestination">
+                        @(isUploading ? "Đang tải ảnh..." : (isEditingExisting ? "Lưu cập nhật điểm đến" : "Lưu & Hiển thị lên bản đồ"))
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cột phải: Danh sách các điểm đến đã thêm / cập nhật -->
+        <div class="col-lg-5">
+            <div class="dest-list-box">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold text-dark small text-uppercase">Điểm đến đã quản lý (@OpsService.Destinations.Count)</span>
+                    <input class="form-control form-control-sm w-50" @bind="searchKeyword" @bind:event="oninput" placeholder="Tìm điểm đến..." />
+                </div>
+
+                @if (FilteredDestinations.Count == 0)
+                {
+                    <div class="text-center text-muted py-5 small">
+                        Chưa có điểm đến bổ sung nào.<br />
+                        Hãy nhập thông tin &amp; tải ảnh ở khung bên trái để thêm điểm đến mới lên bản đồ.
+                    </div>
+                }
+                else
+                {
+                    <div class="dest-items-scroll">
+                        @foreach (var item in FilteredDestinations)
+                        {
+                            <div class="dest-item-row">
+                                <img class="dest-item-avatar"
+                                     src="@(string.IsNullOrWhiteSpace(item.CoverImageUrl) ? "https://placehold.co/96x72/e2e8f0/475569?text=SmartMap" : item.CoverImageUrl)"
+                                     alt="@item.Name" />
+                                <div class="dest-item-info">
+                                    <div class="d-flex align-items-center gap-1 flex-wrap">
+                                        <span class="badge bg-primary-subtle text-primary">@item.Code</span>
+                                        <strong class="small text-dark">@item.Name</strong>
+                                    </div>
+                                    <div class="text-muted" style="font-size: 11.5px;">
+                                        @item.Category • Tọa độ (@item.MapX, @item.MapY) • @(1 + item.GalleryImageUrls.Count) ảnh
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(item.DutyOfficerName))
+                                    {
+                                        <div class="text-secondary" style="font-size: 11.5px;">
+                                            👮 @item.DutyOfficerName @(string.IsNullOrWhiteSpace(item.DutyPhone) ? "" : $"• {item.DutyPhone}")
+                                        </div>
+                                    }
+                                </div>
+                                <div class="d-flex flex-column gap-1">
+                                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 11.5px;" @onclick="() => EditItem(item)">
+                                        Sửa
+                                    </button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 11.5px;" @onclick="() => DeleteItem(item.Id)">
+                                        Xóa
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .dest-admin-card {
+        background: #ffffff;
+        border: 1px solid #dbe4f0;
+        border-radius: 16px;
+        padding: 20px 22px;
+        box-shadow: 0 8px 24px rgba(15, 39, 77, 0.05);
+    }
+
+    .dest-admin-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid #eef2f7;
+        padding-bottom: 12px;
+    }
+
+    .dest-badge {
+        display: inline-block;
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.05em;
+        color: #1d4ed8;
+        background: #eff6ff;
+        padding: 3px 9px;
+        border-radius: 999px;
+        margin-bottom: 4px;
+    }
+
+    .dest-title {
+        margin: 0;
+        font-weight: 800;
+        color: #0f274d;
+        font-size: 16.5px;
+    }
+
+    .dest-sub {
+        margin: 3px 0 0;
+        font-size: 12.5px;
+        color: #64748b;
+    }
+
+    .dest-form-box, .dest-list-box {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 16px;
+        height: 100%;
+    }
+
+    .dest-cover-preview {
+        position: relative;
+        display: inline-block;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+    }
+
+    .dest-cover-preview img {
+        width: 150px;
+        height: 92px;
+        object-fit: cover;
+        display: block;
+    }
+
+    .dest-gallery-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .dest-thumb {
+        position: relative;
+        width: 64px;
+        height: 52px;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+    }
+
+    .dest-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .btn-remove-img {
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        width: 18px;
+        height: 18px;
+        border: none;
+        border-radius: 50%;
+        background: rgba(15, 23, 42, 0.75);
+        color: #fff;
+        font-size: 10px;
+        line-height: 1;
+        cursor: pointer;
+    }
+
+    .dest-items-scroll {
+        max-height: 410px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-right: 4px;
+    }
+
+    .dest-item-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 8px 10px;
+    }
+
+    .dest-item-avatar {
+        width: 68px;
+        height: 52px;
+        border-radius: 8px;
+        object-fit: cover;
+        flex-shrink: 0;
+        border: 1px solid #e2e8f0;
+    }
+
+    .dest-item-info {
+        flex: 1;
+        min-width: 0;
+    }
+</style>
+
+@code {
+    private CampusDestinationItem editingItem = new();
+    private bool isEditingExisting = false;
+    private bool isUploading = false;
+    private string searchKeyword = "";
+    private string? statusMessage;
+    private bool statusIsError = false;
+
+    private List<CampusDestinationItem> FilteredDestinations =>
+        string.IsNullOrWhiteSpace(searchKeyword)
+            ? OpsService.Destinations
+            : OpsService.Destinations
+                .Where(d => d.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+                         || d.Code.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+                         || d.Category.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+    private void StartCreateNew()
+    {
+        editingItem = new CampusDestinationItem();
+        isEditingExisting = false;
+        statusMessage = null;
+    }
+
+    private void EditItem(CampusDestinationItem item)
+    {
+        editingItem = new CampusDestinationItem
+        {
+            Id = item.Id,
+            Code = item.Code,
+            Name = item.Name,
+            Category = item.Category,
+            Description = item.Description,
+            OpeningHours = item.OpeningHours,
+            FloorOrCapacityInfo = item.FloorOrCapacityInfo,
+            MapX = item.MapX,
+            MapY = item.MapY,
+            DutyOfficerName = item.DutyOfficerName,
+            DutyPhone = item.DutyPhone,
+            CoverImageUrl = item.CoverImageUrl,
+            GalleryImageUrls = new List<string>(item.GalleryImageUrls),
+            IsCustomNewPoint = item.IsCustomNewPoint
+        };
+        isEditingExisting = true;
+        statusMessage = null;
+    }
+
+    private async Task HandleCoverUpload(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            isUploading = true;
+            statusMessage = null;
+            editingItem.CoverImageUrl = await OpsService.SaveDestinationImageAsync(e.File);
+        }
+        catch (Exception ex)
+        {
+            statusIsError = true;
+            statusMessage = $"Lỗi tải ảnh đại diện: {ex.Message}";
+        }
+        finally
+        {
+            isUploading = false;
+        }
+    }
+
+    private async Task HandleGalleryUpload(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            isUploading = true;
+            statusMessage = null;
+            foreach (var file in e.GetMultipleFiles(10))
+            {
+                var url = await OpsService.SaveDestinationImageAsync(file);
+                editingItem.GalleryImageUrls.Add(url);
+            }
+        }
+        catch (Exception ex)
+        {
+            statusIsError = true;
+            statusMessage = $"Lỗi tải ảnh bổ sung: {ex.Message}";
+        }
+        finally
+        {
+            isUploading = false;
+        }
+    }
+
+    private void SaveDestination()
+    {
+        if (string.IsNullOrWhiteSpace(editingItem.Code) || string.IsNullOrWhiteSpace(editingItem.Name))
+        {
+            statusIsError = true;
+            statusMessage = "Vui lòng nhập đầy đủ Mã ký hiệu và Tên điểm đến.";
+            return;
+        }
+
+        OpsService.UpsertDestination(editingItem);
+        statusIsError = false;
+        statusMessage = isEditingExisting
+            ? $"Đã cập nhật thông tin & hình ảnh cho \"{editingItem.Name}\"."
+            : $"Đã thêm điểm đến mới \"{editingItem.Name}\" lên hệ thống bản đồ.";
+
+        if (!isEditingExisting)
+        {
+            editingItem = new CampusDestinationItem();
+        }
+    }
+
+    private void DeleteItem(string id)
+    {
+        OpsService.DeleteDestination(id);
+        if (isEditingExisting && editingItem.Id == id)
+        {
+            StartCreateNew();
+        }
+    }
+}
