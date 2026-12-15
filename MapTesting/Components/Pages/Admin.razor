@@ -6,68 +6,67 @@
 @using MapTesting.Components.Admin
 @inject NavigationManager Nav
 @inject AdminOpsService OpsService
+@implements IDisposable
 
 <PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
 
 <AdminAuthGate>
-    @* Toàn bộ khối HTML/Razor "Quản trị Hệ thống" của trang Admin nằm bên trong cặp thẻ này *@
-
-<div class="admin-shell p-3">
-    <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-        <div class="d-flex align-items-center gap-3">
-            <span class="brand-accent-bar" aria-hidden="true"></span>
-            <div>
-                <h5 class="fw-bold mb-0 admin-title">Quản trị Hệ thống</h5>
-                <div class="admin-subtitle">
-                    Quản lý tòa nhà, khoa/phòng học, tuyến đường và bãi đỗ xe trên bản đồ
+    <div class="admin-shell p-3">
+        <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div class="d-flex align-items-center gap-3">
+                <span class="brand-accent-bar" aria-hidden="true"></span>
+                <div>
+                    <h5 class="fw-bold mb-0 admin-title">Quản trị Hệ thống</h5>
+                    <div class="admin-subtitle">
+                        Quản lý tòa nhà, khoa/phòng học, tuyến đường và bãi đỗ xe trên bản đồ
+                    </div>
                 </div>
             </div>
-        </div>
 
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <div class="admin-main-tabs" role="tablist" aria-label="Chức năng quản trị">
-                <button type="button"
-                        role="tab"
-                        aria-selected="@(activeTab == "buildings")"
-                        class="admin-main-tab @(activeTab == "buildings" ? "active" : "")"
-                        @onclick='() => activeTab = "buildings"'>
-                    🏢 Tòa nhà &amp; Phòng học
-                </button>
-                <button type="button"
-                        role="tab"
-                        aria-selected="@(activeTab == "roads")"
-                        class="admin-main-tab @(activeTab == "roads" ? "active" : "")"
-                        @onclick='() => activeTab = "roads"'>
-                    🚧 Tuyến đường &amp; Sự cố
-                </button>
-                <button type="button"
-                        role="tab"
-                        aria-selected="@(activeTab == "parking")"
-                        class="admin-main-tab @(activeTab == "parking" ? "active" : "")"
-                        @onclick='() => activeTab = "parking"'>
-                    🅿️ Bãi đỗ xe
-                </button>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="admin-main-tabs" role="tablist" aria-label="Chức năng quản trị">
+                    <button type="button"
+                            role="tab"
+                            aria-selected="@(activeTab == "buildings")"
+                            class="admin-main-tab @(activeTab == "buildings" ? "active" : "")"
+                            @onclick='() => activeTab = "buildings"'>
+                        🏢 Tòa nhà &amp; Phòng học
+                    </button>
+                    <button type="button"
+                            role="tab"
+                            aria-selected="@(activeTab == "roads")"
+                            class="admin-main-tab @(activeTab == "roads" ? "active" : "")"
+                            @onclick='() => activeTab = "roads"'>
+                        🚧 Tuyến đường &amp; Sự cố
+                    </button>
+                    <button type="button"
+                            role="tab"
+                            aria-selected="@(activeTab == "parking")"
+                            class="admin-main-tab @(activeTab == "parking" ? "active" : "")"
+                            @onclick='() => activeTab = "parking"'>
+                        🅿️ Bãi đỗ xe
+                    </button>
+                </div>
+
+                <a href="/" class="btn btn-light border admin-pill-btn text-secondary fw-semibold">
+                    ← Quay lại Bản đồ
+                </a>
             </div>
+        </header>
 
-            <a href="/" class="btn btn-light border admin-pill-btn text-secondary fw-semibold">
-                ← Quay lại Bản đồ
-            </a>
-        </div>
-    </header>
-
-    @if (activeTab == "buildings")
-    {
-        <DestinationAdminSection />
-        <BuildingAdminTab />
-    }
-    else if (activeTab == "roads")
-    {
-        <RoadAdminTab />
-    }
-    else
-    {
-        <ParkingAdminTab />
-    }
+        @if (activeTab == "buildings")
+        {
+            <DestinationAdminSection />
+            <BuildingAdminTab />
+        }
+        else if (activeTab == "roads")
+        {
+            <RoadAdminTab />
+        }
+        else
+        {
+            <ParkingAdminTab />
+        }
     </div>
 </AdminAuthGate>
 
@@ -94,3 +93,4 @@
     {
         OpsService.OnOpsChanged -= HandleOpsChanged;
     }
+}
