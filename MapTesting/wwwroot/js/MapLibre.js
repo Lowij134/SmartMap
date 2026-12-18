@@ -14,6 +14,7 @@
     containerId: null,
     hoveredBuildingId: null,
     hoveredRoadId: null,
+    custom3DLayer: null,
     isRoadPickMode: false,
     currentTravelMode: 'walk',
     lastRouteCoords: [],
@@ -349,7 +350,13 @@
                 }
             });
 
-            // 6b. Thân tòa nhà 3D có mặt tiền phân tầng & cửa sổ
+            // 6b. Lớp mô hình 3D Three.js (tòa nhà chi tiết + cỏ 3D + hoa & cây xanh)
+            this.custom3DLayer = (window.Campus3DLayer && typeof THREE !== 'undefined')
+                ? window.Campus3DLayer.create(geojsonData, [106.0991531, 21.0414926])
+                : null;
+            const has3DWorld = Boolean(this.custom3DLayer);
+
+            // 6c. Thân tòa nhà 3D (làm lớp bắt click/hover vô hình khi đã có mô hình Three.js)
             this.map.addLayer({
                 id: 'campus-buildings-3d',
                 type: 'fill-extrusion',
@@ -370,19 +377,19 @@
                         ],
                         'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
                         'fill-extrusion-base': 0,
-                        'fill-extrusion-opacity': 0.96,
+                        'fill-extrusion-opacity': has3DWorld ? 0 : 0.96,
                         'fill-extrusion-vertical-gradient': true
                     }
                     : {
                         'fill-extrusion-color': ['coalesce', ['get', 'color'], '#3b82f6'],
                         'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
                         'fill-extrusion-base': 0,
-                        'fill-extrusion-opacity': 0.94,
+                        'fill-extrusion-opacity': has3DWorld ? 0 : 0.94,
                         'fill-extrusion-vertical-gradient': true
                     }
             });
 
-            // 6c. Mái nhà tách biệt trên đỉnh (+0.9m) & sáng vàng khi di chuột qua
+            // 6d. Mái nhà (giữ lại làm vùng bắt chuột/hover, ẩn khi đã có mái Three.js)
             this.map.addLayer({
                 id: 'campus-building-roofs',
                 type: 'fill-extrusion',
@@ -406,9 +413,13 @@
                     ],
                     'fill-extrusion-base': ['coalesce', ['get', 'height'], 8],
                     'fill-extrusion-height': ['+', ['coalesce', ['get', 'height'], 8], 0.9],
-                    'fill-extrusion-opacity': 0.98
+                    'fill-extrusion-opacity': has3DWorld ? 0 : 0.98
                 }
             });
+
+            if (has3DWorld) {
+                this.map.addLayer(this.custom3DLayer);
+            }
 
             // 7. Lớp Cổng ra vào
             this.map.addLayer({
@@ -513,6 +524,7 @@
                     if (nextHoverId) {
                         this.map.setFeatureState({ source: 'campus', id: nextHoverId }, { hover: true });
                     }
+                    this.custom3DLayer?.setHoveredBuilding(nextHoverId);
                     this.hoveredBuildingId = nextHoverId;
                 }
             });
@@ -1021,6 +1033,7 @@
         this.mapLoaded = false;
         this.hoveredBuildingId = null;
         this.hoveredRoadId = null;
+        this.custom3DLayer = null;
         this.markers.forEach(m => m.remove());
         this.markers = [];
         this.routeMarkers.forEach(m => m.remove());
