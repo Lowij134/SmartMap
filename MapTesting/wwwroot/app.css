@@ -1,0 +1,140 @@
+/* ============================================================================
+ * [NOTE] wwwroot/app.css - Biến thiết kế (Design Tokens) & override Bootstrap toàn cục
+ * - Định nghĩa bảng màu nhận diện Học viện KT&CN An ninh (xanh #0076BE, xanh đậm #003A63,
+ *   đỏ #E01A24), bề mặt, viền, đổ bóng và đồng bộ biến `--bs-*` của Bootstrap.
+ * - Nạp font 'Be Vietnam Pro', định kiểu focus ring, validation và `.blazor-error-boundary`.
+ * - LƯU Ý: Shims `.bg-primary-subtle` vì dự án đang dùng Bootstrap 5.1.0.
+ * ============================================================================ */
+:root {
+    /* Bảng màu đồng bộ theo Logo Học viện Kỹ thuật và Công nghệ An ninh */
+    --brand-blue: #0076BE;
+    --brand-blue-dark: #005A94;
+    --brand-blue-deep: #003A63;
+    --brand-blue-soft: #EBF5FC;
+    --brand-blue-tint: #D7ECFA;
+    --brand-blue-border: #B3D9F2;
+
+    --brand-red: #E01A24;
+    --brand-red-dark: #B9131C;
+    --brand-red-soft: #FEF2F2;
+    --brand-red-border: #FECACA;
+
+    --surface-page: #F2F6FA;
+    --surface-card: #FFFFFF;
+    --surface-subtle: #F7FAFD;
+    --border-subtle: #DAE5F0;
+    --border-strong: #C4D5E6;
+
+    --text-primary: #0B2540;
+    --text-secondary: #3D5670;
+    --text-muted: #698099;
+
+    --shadow-card: 0 8px 24px rgba(0, 58, 99, 0.07);
+    --shadow-float: 0 6px 18px rgba(0, 58, 99, 0.14);
+    --topbar-height: 60px;
+
+    /* Đồng bộ Bootstrap CSS variables */
+    --bs-primary: #0076BE;
+    --bs-primary-rgb: 0, 118, 190;
+    --bs-primary-bg-subtle: #EBF5FC;
+    --bs-primary-border-subtle: #B3D9F2;
+    --bs-primary-text-emphasis: #005A94;
+    --bs-danger: #E01A24;
+    --bs-danger-rgb: 224, 26, 36;
+    --bs-link-color: #0076BE;
+    --bs-link-hover-color: #005A94;
+    --bs-body-color: #0B2540;
+    --bs-body-bg: #F2F6FA;
+}
+
+html, body {
+    font-family: 'Be Vietnam Pro', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--surface-page);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+}
+
+a, .btn-link {
+    color: var(--brand-blue);
+}
+
+a:hover, .btn-link:hover {
+    color: var(--brand-blue-dark);
+}
+
+.text-primary {
+    color: var(--brand-blue) !important;
+}
+
+.bg-primary {
+    background-color: var(--brand-blue) !important;
+}
+
+.bg-primary-subtle {
+    background-color: var(--brand-blue-soft) !important;
+}
+
+.btn-primary {
+    color: #fff;
+    background-color: var(--brand-blue);
+    border-color: var(--brand-blue);
+    box-shadow: 0 3px 10px rgba(0, 118, 190, 0.22);
+    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+
+.btn-primary:hover,
+.btn-primary:active {
+    color: #fff;
+    background-color: var(--brand-blue-dark);
+    border-color: var(--brand-blue-dark);
+    box-shadow: 0 4px 14px rgba(0, 90, 148, 0.28);
+}
+
+.btn-danger {
+    background-color: var(--brand-red);
+    border-color: var(--brand-red);
+}
+
+.btn-danger:hover,
+.btn-danger:active {
+    background-color: var(--brand-red-dark);
+    border-color: var(--brand-red-dark);
+}
+
+.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-select:focus, .form-check-input:focus {
+    box-shadow: 0 0 0 0.12rem #FFFFFF, 0 0 0 0.26rem rgba(0, 118, 190, 0.28);
+}
+
+.content {
+    padding-top: 1.1rem;
+}
+
+h1:focus {
+    outline: none;
+}
+
+.valid.modified:not([type=checkbox]) {
+    outline: 1px solid #16A34A;
+}
+
+.invalid {
+    outline: 1px solid var(--brand-red);
+}
+
+.validation-message {
+    color: var(--brand-red);
+}
+
+.blazor-error-boundary {
+    background: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTYiIGhlaWdodD0iNDkiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIG92ZXJmbG93PSJoaWRkZW4iPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDAiPjxyZWN0IHg9IjIzNSIgeT0iNTEiIHdpZHRoPSI1NiIgaGVpZ2h0PSI0OSIvPjwvY2xpcFBhdGg+PC9kZWZzPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMCkiIHRyYW5zZm9ybT0idHJhbnNsYXRlKC0yMzUgLTUxKSI+PHBhdGggZD0iTTI2My41MDYgNTFDMjY0LjcxNyA1MSAyNjUuODEzIDUxLjQ4MzcgMjY2LjYwNiA1Mi4yNjU4TDI2Ny4wNTIgNTIuNzk4NyAyNjcuNTM5IDUzLjYyODMgMjkwLjE4NSA5Mi4xODMxIDI5MC41NDUgOTIuNzk1IDI5MC42NTYgOTIuOTk2QzI5MC44NzcgOTMuNTEzIDI5MSA5NC4wODE1IDI5MSA5NC42NzgyIDI5MSA5Ny4wNjUxIDI4OS4wMzggOTkgMjg2LjYxNyA5OUwyNDAuMzgzIDk5QzIzNy45NjMgOTkgMjM2IDk3LjA2NTEgMjM2IDk0LjY3ODIgMjM2IDk0LjM3OTkgMjM2LjAzMSA5NC4wODg2IDIzNi4wODkgOTMuODA3MkwyMzYuMzM4IDkzLjAxNjIgMjM2Ljg1OCA5Mi4xMzE0IDI1OS40NzMgNTMuNjI5NCAyNTkuOTYxIDUyLjc5ODUgMjYwLjQwNyA1Mi4yNjU4QzI2MS4yIDUxLjQ4MzcgMjYyLjI5NiA1MSAyNjMuNTA2IDUxWk0yNjMuNTg2IDY2LjAxODNDMjYwLjczNyA2Ni4wMTgzIDI1OS4zMTMgNjcuMTI0NSAyNTkuMzEzIDY5LjMzNyAyNTkuMzEzIDY5LjYxMDIgMjU5LjMzMiA2OS44NjA4IDI1OS4zNzEgNzAuMDg4N0wyNjEuNzk1IDg0LjAxNjEgMjY1LjM4IDg0LjAxNjEgMjY3LjgyMSA2OS43NDc1QzI2Ny44NiA2OS43MzA5IDI2Ny44NzkgNjkuNTg3NyAyNjcuODc5IDY5LjMxNzkgMjY3Ljg3OSA2Ny4xMTgyIDI2Ni40NDggNjYuMDE4MyAyNjMuNTg2IDY2LjAxODNaTTI2My41NzYgODYuMDU0N0MyNjEuMDQ5IDg2LjA1NDcgMjU5Ljc4NiA4Ny4zMDA1IDI1OS43ODYgODkuNzkyMSAyNTkuNzg2IDkyLjI4MzcgMjYxLjA0OSA5My41Mjk1IDI2My41NzYgOTMuNTI5NSAyNjYuMTE2IDkzLjUyOTUgMjY3LjM4NyA5Mi4yODM3IDI2Ny4zODcgODkuNzkyMSAyNjcuMzg3IDg3LjMwMDUgMjY2LjExNiA4Ni4wNTQ3IDI2My41NzYgODYuMDU0N1oiIGZpbGw9IiNGRkU1MDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPjwvZz48L3N2Zz4=) no-repeat 1rem/1.8rem, var(--brand-red-dark);
+    padding: 1rem 1rem 1rem 3.7rem;
+    color: white;
+}
+
+.blazor-error-boundary::after {
+    content: "An error has occurred."
+}
+
+.darker-border-checkbox.form-check-input {
+    border-color: var(--border-strong);
+}

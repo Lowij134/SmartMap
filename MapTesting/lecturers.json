@@ -1,0 +1,35 @@
+[
+  {
+    "Name": "TS. Nguyễn Văn An",
+    "Faculty": "Công nghệ thông tin",
+    "Department": "Công nghệ phần mềm",
+    "Subjects": "Lập trình Web, Cơ sở dữ liệu",
+    "BuildingId": "nha-d3",
+    "Room": "Phòng 302 · Tầng 3",
+    "Hours": "Thứ Ba, 14:00–16:00",
+    "Email": "an@example.edu",
+    "Phone": "000 000 1001"
+  },
+  {
+    "Name": "ThS. Đặng Thu Hà",
+    "Faculty": "Công nghệ thông tin",
+    "Department": "Mạng máy tính",
+    "Subjects": "Mạng máy tính",
+    "BuildingId": "nha-d2",
+    "Room": "Phòng 201 · Tầng 2",
+    "Hours": "Thứ Tư, 09:00–10:00",
+    "Email": "ha@example.edu",
+    "Phone": "000 000 1002"
+  },
+  {
+    "Name": "ThS. Trần Minh An",
+    "Faculty": "Ngoại ngữ",
+    "Department": "Tiếng Anh",
+    "Subjects": "Tiếng Anh chuyên ngành",
+    "BuildingId": "nha-e1",
+    "Room": "Phòng 102 · Tầng 1",
+    "Hours": "Thứ Sáu, 08:00–10:00",
+    "Email": "minhan@example.edu",
+    "Phone": "000 000 1003"
+  }
+]

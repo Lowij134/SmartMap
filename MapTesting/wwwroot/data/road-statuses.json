@@ -1,0 +1,18 @@
+[
+  {
+    "RoadId": "road-21",
+    "StatusType": "maintenance",
+    "Reason": null,
+    "PeakNote": null,
+    "ExpiresAt": "2026-12-24T22:59:03.4412027+07:00",
+    "UpdatedAt": "2026-12-24T20:59:03.4432635+07:00"
+  },
+  {
+    "RoadId": "road-44",
+    "StatusType": "maintenance",
+    "Reason": null,
+    "PeakNote": null,
+    "ExpiresAt": "2026-12-24T22:59:03.4412027+07:00",
+    "UpdatedAt": "2026-12-24T20:59:03.4433142+07:00"
+  }
+]

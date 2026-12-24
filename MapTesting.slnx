@@ -1,0 +1,4 @@
+<!-- [NOTE] MapTesting.slnx - Solution XML mới của Visual Studio/.NET, trỏ tới project MapTesting/MapTesting.csproj -->
+<Solution>
+  <Project Path="MapTesting/MapTesting.csproj" />
+</Solution>

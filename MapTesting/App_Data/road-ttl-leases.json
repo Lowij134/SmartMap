@@ -1,0 +1,20 @@
+[
+  {
+    "RoadId": "road-44",
+    "RoadName": "Đường trục Tây Bắc",
+    "StatusLabel": "Đang sửa chữa",
+    "Reason": null,
+    "UpdatedAt": "2026-12-24T20:59:03.467163+07:00",
+    "ExpiresAt": "2026-12-24T22:59:03.467163+07:00",
+    "Preset": 2
+  },
+  {
+    "RoadId": "road-21",
+    "RoadName": "Đường trục chính giữa (B4D14)",
+    "StatusLabel": "Đang sửa chữa",
+    "Reason": null,
+    "UpdatedAt": "2026-12-24T20:59:03.4507434+07:00",
+    "ExpiresAt": "2026-12-24T22:59:03.4507434+07:00",
+    "Preset": 2
+  }
+]

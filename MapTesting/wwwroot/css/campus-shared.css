@@ -1,0 +1,361 @@
+/* ============================================================================
+ * [NOTE] wwwroot/css/campus-shared.css - CSS dùng chung giữa trang Bản đồ và trang Quản trị
+ * - Được nạp trực tiếp trong App.razor (phạm vi global).
+ * - Gồm: thanh nhấn thương hiệu (`.brand-accent-bar`), ô tìm kiếm (`.search-box`),
+ *   input/button chuẩn (`.modern-*`, `.btn-soft-danger`), scrollbar mảnh (`.custom-scroll`),
+ *   khung bản đồ & cụm nút nổi (`.campus-map-wrap`, `.map-controls-stack`), khung Admin
+ *   (`.admin-shell`, `.admin-topbar`, `.admin-main-tabs`, `.admin-card`) và chấm xanh GPS
+ *   (`.gps-user-marker`, `@keyframes gpsPulse`, `gpsBlink`) tạo bởi MapLibre.js.
+ * ============================================================================ */
+/* ==================== STYLE DÙNG CHUNG (ADMIN + BẢN ĐỒ) ==================== */
+
+.brand-accent-bar {
+    width: 4px;
+    height: 34px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--brand-blue, #0076BE) 0%, var(--brand-blue-deep, #003A63) 62%, var(--brand-red, #E01A24) 100%);
+    flex-shrink: 0;
+}
+
+/* Ô tìm kiếm bo tròn */
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.search-icon {
+    position: absolute;
+    left: 12px;
+    width: 16px;
+    height: 16px;
+    color: var(--text-muted, #698099);
+    pointer-events: none;
+}
+
+.search-input {
+    width: 100%;
+    padding: 9px 32px 9px 36px;
+    font-size: 13px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-radius: 12px;
+    background: var(--surface-subtle, #F7FAFD);
+    color: var(--text-primary, #0B2540);
+    outline: none;
+    transition: all 0.2s ease;
+}
+
+.search-input:focus {
+    background: #FFFFFF;
+    border-color: var(--brand-blue, #0076BE);
+    box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+}
+
+.search-clear {
+    position: absolute;
+    right: 8px;
+    border: none;
+    background: var(--border-subtle, #DAE5F0);
+    color: var(--text-secondary, #3D5670);
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* Input & Button hiện đại */
+.modern-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #3D5670);
+    margin-bottom: 5px;
+}
+
+.modern-input {
+    border-radius: 12px;
+    border: 1px solid var(--border-strong, #C4D5E6);
+    font-size: 13px;
+    padding: 8px 12px;
+    background-color: #FFFFFF;
+    color: var(--text-primary, #0B2540);
+}
+
+.modern-input:focus {
+    border-color: var(--brand-blue, #0076BE);
+    box-shadow: 0 0 0 3px rgba(0, 118, 190, 0.16);
+}
+
+.modern-btn {
+    border-radius: 12px;
+    padding: 8px 14px;
+    font-size: 13px;
+}
+
+.btn-soft-danger {
+    background: var(--brand-red-soft, #FEF2F2);
+    color: var(--brand-red, #E01A24);
+    border: 1px solid var(--brand-red-border, #FECACA);
+    transition: all 0.16s ease;
+}
+
+.btn-soft-danger:hover:not(:disabled) {
+    background: var(--brand-red, #E01A24);
+    color: #FFFFFF;
+    border-color: var(--brand-red, #E01A24);
+}
+
+.btn-xs {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 10px;
+}
+
+/* Thanh cuộn mảnh gọn */
+.custom-scroll::-webkit-scrollbar {
+    width: 5px;
+}
+
+.custom-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-strong, #C4D5E6);
+    border-radius: 999px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted, #698099);
+}
+
+/* Khung bản đồ & cụm nút điều khiển nổi */
+.campus-map-wrap {
+    min-height: 480px;
+    border-radius: 20px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.08));
+    background: #DCE7F2;
+}
+
+.map-controls-stack {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.map-ctrl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(218, 229, 240, 0.95);
+    color: var(--brand-blue-deep, #003A63);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: 999px;
+    box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+    transition: all 0.18s ease;
+}
+
+.map-ctrl-pill:hover {
+    background: #FFFFFF;
+    border-color: var(--brand-blue-border, #B3D9F2);
+    color: var(--brand-blue, #0076BE);
+    transform: translateY(-1px);
+}
+
+.map-ctrl-pill.active {
+    background: var(--brand-blue, #0076BE);
+    border-color: var(--brand-blue, #0076BE);
+    color: #FFFFFF;
+}
+
+.map-ctrl-pill.gps-active {
+    background: #2563EB;
+    border-color: #1D4ED8;
+    color: #FFFFFF;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25), var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+}
+
+.map-ctrl-group {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(218, 229, 240, 0.95);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+}
+
+.map-ctrl-btn {
+    border: none;
+    background: transparent;
+    color: var(--brand-blue-deep, #003A63);
+    min-width: 36px;
+    height: 34px;
+    font-size: 13px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.map-ctrl-btn:hover {
+    background: var(--brand-blue-soft, #EBF5FC);
+    color: var(--brand-blue, #0076BE);
+}
+
+.map-ctrl-btn + .map-ctrl-btn {
+    border-left: 1px solid var(--border-subtle, #DAE5F0);
+}
+
+/* ==================== KHUNG QUẢN TRỊ (ADMIN) ==================== */
+.admin-shell {
+    min-height: calc(100vh - var(--topbar-height, 60px) - 1.5rem);
+    background: var(--surface-page, #F2F6FA);
+    border-radius: 22px;
+}
+
+.admin-topbar {
+    background: var(--surface-card, #FFFFFF);
+    border-radius: 20px;
+    padding: 14px 20px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-left: 4px solid var(--brand-blue, #0076BE);
+    box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.07));
+}
+
+.admin-subbar {
+    background: var(--surface-card, #FFFFFF);
+    border-radius: 16px;
+    padding: 10px 16px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    box-shadow: 0 4px 12px rgba(0, 58, 99, 0.04);
+}
+
+.admin-title {
+    color: var(--brand-blue-deep, #003A63);
+    letter-spacing: -0.015em;
+}
+
+.admin-subtitle {
+    font-size: 12px;
+    color: var(--text-muted, #698099);
+}
+
+.admin-pill-btn {
+    border-radius: 999px;
+    font-size: 13px;
+    padding: 7px 16px;
+}
+
+.admin-main-tabs {
+    display: inline-flex;
+    align-items: center;
+    background: #E9F2F9;
+    padding: 4px;
+    border-radius: 999px;
+    gap: 4px;
+}
+
+.admin-main-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary, #3D5670);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 15px;
+    border-radius: 999px;
+    transition: all 0.18s ease;
+    cursor: pointer;
+}
+
+.admin-main-tab:hover {
+    color: var(--brand-blue-deep, #003A63);
+}
+
+.admin-main-tab.active {
+    background: #FFFFFF;
+    color: var(--brand-blue, #0076BE);
+    box-shadow: 0 2px 8px rgba(0, 58, 99, 0.12);
+}
+
+.admin-card {
+    background: var(--surface-card, #FFFFFF);
+    border-radius: 20px;
+    padding: 18px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    box-shadow: var(--shadow-card, 0 8px 24px rgba(0, 58, 99, 0.06));
+}
+
+/* ==================== CHẤM XANH GPS (DOM TẠO BỞI MAPLIBRE.JS) ==================== */
+.gps-user-marker {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    pointer-events: none;
+}
+
+.gps-core-dot {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 15px;
+    height: 15px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #2563EB;
+    border: 3px solid #FFFFFF;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.55);
+    z-index: 3;
+}
+
+.gps-pulse-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 24px;
+    height: 24px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: rgba(37, 99, 235, 0.35);
+    animation: gpsPulse 2s ease-out infinite;
+    z-index: 1;
+}
+
+.gps-heading-cone {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-left: 11px solid transparent;
+    border-right: 11px solid transparent;
+    border-bottom: 28px solid rgba(37, 99, 235, 0.32);
+    transform-origin: 50% 100%;
+    z-index: 2;
+}
+
+@keyframes gpsPulse {
+    0% {
+        transform: translate(-50%, -50%) scale(0.7);
+        opacity: 0.9;
+    }
+    100% {
+        transform: translate(-50%, -50%) scale(2.4);
+        opacity: 0;
+    }
+}
+
+@keyframes gpsBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+}

@@ -1,0 +1,515 @@
+@* ============================================================================
+ * [NOTE] Components/Admin/RoadAdminTab.razor - Tab Quản trị Tuyến đường & Sự cố chặn đường
+ * - Hoạt động theo cơ chế bản nháp (Draft): mọi thao tác đánh dấu/sửa lý do/TTL chỉ lưu
+ *   vào `draftBlockedRoads` và preview lên bản đồ; người dùng chỉ thấy khi bấm "Lưu thay đổi".
+ * - Bật `campusMapLibre.setRoadPickMode(true)` để Admin bấm trực tiếp lên đoạn đường
+ *   trên bản đồ (`[JSInvokable] OnRoadClicked`).
+ * - Hỗ trợ preset lý do cấm đường (Thi công, Ngập úng, Sự kiện, Cao điểm), bộ chọn thời hạn
+ *   hiệu lực `<RoadTtlPicker />` và preset lưu ý giờ cao điểm (PeakNote).
+ * - Khi lưu: đồng bộ đồng thời `RoadStatusService` (road-statuses.json) và `RoadTtlLeaseService`
+ *   (road-ttl-leases.json) rồi bắn sự kiện cập nhật realtime sang trang bản đồ người dùng.
+ * ============================================================================ *@
+@using MapTesting.Algorithm
+@using MapTesting.Models
+@using MapTesting.Services
+@inject IJSRuntime JS
+@inject ICampusMapDataService MapDataService
+@inject IRoadStatusService RoadStatusService
+@inject IShortestPathAlgorithm ShortestPathAlgorithm
+@inject RoadTtlLeaseService LeaseService
+@implements IAsyncDisposable
+
+<!-- ==================== THANH TÁC VỤ TAB TUYẾN ĐƯỜNG ==================== -->
+<div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="admin-subtitle">
+        Đánh dấu các đoạn đường hỏng hoặc đang sửa chữa — lưu để tự động cập nhật bản đồ và thuật toán tìm đường
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <button type="button"
+                class="btn btn-soft-danger admin-pill-btn fw-semibold"
+                @onclick="ClearAllDraftBlocksAsync"
+                disabled="@(draftBlockedRoads.Count == 0 || isBusy)">
+            Mở tất cả
+        </button>
+        <button type="button"
+                class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+                @onclick="SaveChangesAsync"
+                disabled="@(!hasUnsavedChanges || isBusy)">
+            💾 Lưu thay đổi
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert @(isError ? "alert-danger" : "alert-success") alert-dismissible fade show rounded-4 border-0 shadow-sm py-2 px-3 small mb-3">
+        @statusMessage
+        <button type="button" class="btn-close py-2" @onclick="() => statusMessage = null"></button>
+    </div>
+}
+
+@if (hasUnsavedChanges)
+{
+    <div class="unsaved-bar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <span>⚠ Bạn có thay đổi chưa lưu. Người dùng chỉ thấy cập nhật sau khi bạn bấm <strong>Lưu thay đổi</strong>.</span>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-warning rounded-pill px-3 fw-semibold" @onclick="SaveChangesAsync" disabled="@isBusy">Lưu ngay</button>
+            <button type="button" class="btn btn-sm btn-light border rounded-pill px-3" @onclick="DiscardChangesAsync" disabled="@isBusy">Hủy thay đổi</button>
+        </div>
+    </div>
+}
+
+<div class="roads-workspace d-flex gap-3">
+    <!-- ==================== DANH SÁCH ĐƯỜNG ==================== -->
+    <aside class="admin-card roads-sidebar d-flex flex-column gap-2">
+        <div class="segmented-tabs">
+            <button type="button" class="segmented-tab @(!showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = false">
+                Tất cả <span class="tab-count">@graphEdges.Count</span>
+            </button>
+            <button type="button" class="segmented-tab @(showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = true">
+                Đang hỏng / sửa <span class="tab-count">@draftBlockedRoads.Count</span>
+            </button>
+        </div>
+
+        <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.5-3.5"></path>
+            </svg>
+            <input class="search-input" placeholder="Tìm tên đường, mã, lý do..." @bind="searchKeyword" @bind:event="oninput" />
+            @if (!string.IsNullOrWhiteSpace(searchKeyword))
+            {
+                <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchKeyword = ""'>✕</button>
+            }
+        </div>
+
+        <div class="road-list custom-scroll flex-grow-1">
+            @{
+                var filteredEdges = FilteredEdges.ToList();
+            }
+            @foreach (var edge in filteredEdges)
+            {
+                var isBlocked = draftBlockedRoads.TryGetValue(edge.Id, out var draft);
+                <div class="road-card @(isBlocked ? "blocked" : "")">
+                    <div class="d-flex justify-content-between align-items-start gap-2">
+                        <div class="text-truncate">
+                            <div class="road-name text-truncate">@edge.Name</div>
+                            <div class="road-meta">@edge.Id • @edge.Weight m • @GetRoadAccessBadge(edge)</div>
+                        </div>
+                        <div class="d-flex gap-1 flex-shrink-0">
+                            <button type="button" class="btn btn-light border btn-xs rounded-pill" title="Xem trên bản đồ"
+                                    @onclick="() => FlyToRoadAsync(edge.Id)">
+                                📍
+                            </button>
+                            <button type="button"
+                                    class="btn btn-xs rounded-pill px-3 @(isBlocked ? "btn-light border" : "btn-soft-danger")"
+                                    @onclick="() => ToggleRoadAsync(edge.Id)">
+                                @(isBlocked ? "Mở lại" : "Đánh dấu")
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (isBlocked && draft is not null)
+                    {
+                        <div class="road-editor mt-2">
+                            <select class="form-select modern-input mb-2"
+                                    @bind="draft.StatusType"
+                                    @bind:after="OnDraftMetadataChangedAsync">
+                                <option value="maintenance">🚧 Đang sửa chữa</option>
+                                <option value="damaged">⚠️ Đường hỏng</option>
+                                <option value="closed">⛔ Tạm cấm đường</option>
+                            </select>
+
+                            <input class="form-control modern-input"
+                                   placeholder="Ghi chú lý do (VD: Đào cống, sạt lở mặt đường...)"
+                                   @bind="draft.Reason"
+                                   @bind:event="onchange"
+                                   @bind:after="OnDraftMetadataChangedAsync" />
+
+                            <div class="d-flex flex-wrap gap-1 mt-2" role="group" aria-label="Preset lý do cấm đường">
+                                @foreach (var preset in ClosureReasonPresets)
+                                {
+                                    var isSelectedPreset = string.Equals(draft.Reason, preset.ReasonText, StringComparison.Ordinal);
+                                    <button type="button"
+                                            class="btn btn-xs rounded-pill @(isSelectedPreset ? "btn-primary fw-semibold" : "btn-light border")"
+                                            title="@preset.ReasonText"
+                                            @onclick="() => ApplyClosurePresetAsync(draft, preset)">
+                                        @preset.Icon @preset.Label
+                                    </button>
+                                }
+                            </div>
+
+                            <RoadTtlPicker Selected="@GetRoadTtl(draft.RoadId)"
+                                           SelectedChanged="p => SetRoadTtl(draft.RoadId, p)" />
+
+                            <div class="mt-2 pt-2 border-top">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="small fw-semibold text-secondary">Mẫu lưu ý giờ cao điểm</span>
+                                    @if (!string.IsNullOrWhiteSpace(GetPeakNote(draft.RoadId)))
+                                    {
+                                        <button type="button"
+                                                class="btn btn-link btn-xs p-0 text-decoration-none text-muted"
+                                                @onclick="() => ClearPeakNoteAsync(draft.RoadId)">
+                                            Xóa lưu ý
+                                        </button>
+                                    }
+                                </div>
+                                <div class="d-flex flex-wrap gap-1 mb-1.5" role="group" aria-label="Mẫu lưu ý giờ cao điểm">
+                                    @foreach (var notePreset in PeakHourNotePresets)
+                                    {
+                                        var activeNote = string.Equals(GetPeakNote(draft.RoadId), notePreset.Text, StringComparison.Ordinal);
+                                        <button type="button"
+                                                class="btn btn-xs rounded-pill @(activeNote ? "btn-warning text-dark fw-semibold" : "btn-light border")"
+                                                title="@notePreset.Text"
+                                                @onclick="() => ApplyPeakHourPresetAsync(draft.RoadId, notePreset.Text)">
+                                            @notePreset.Icon @notePreset.Label
+                                        </button>
+                                    }
+                                </div>
+                                <input class="form-control modern-input"
+                                       placeholder="Lưu ý giờ cao điểm (chọn mẫu hoặc tự nhập)..."
+                                       value="@GetPeakNote(draft.RoadId)"
+                                       @onchange="e => SetPeakNoteAsync(draft.RoadId, e.Value?.ToString())" />
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (filteredEdges.Count == 0)
+            {
+                <div class="text-center text-muted small py-4">Không có đoạn đường phù hợp.</div>
+            }
+        </div>
+    </aside>
+
+    <!-- ==================== BẢN ĐỒ ==================== -->
+    <main class="campus-map-wrap position-relative flex-grow-1">
+        <div id="maplibre-admin-roads" class="w-100 h-100"></div>
+
+        <div class="map-pick-banner">
+            🚧 Bấm trực tiếp vào đoạn đường trên bản đồ để đánh dấu hỏng / sửa hoặc mở lại
+        </div>
+
+        <div class="map-controls-stack">
+            <button type="button" class="map-ctrl-pill @(is3D ? "active" : "")" title="Chuyển chế độ 2D / 3D" @onclick="Toggle3DAsync">
+                <span>@(is3D ? "3D" : "2D")</span>
+            </button>
+            <div class="map-ctrl-group">
+                <button type="button" class="map-ctrl-btn" title="Xoay trái 45°" @onclick="() => RotateMapAsync(-45)">↺</button>
+                <button type="button" class="map-ctrl-btn fw-bold" title="Đặt lại góc nhìn" @onclick="ResetViewAsync">N</button>
+                <button type="button" class="map-ctrl-btn" title="Xoay phải 45°" @onclick="() => RotateMapAsync(45)">↻</button>
+            </div>
+            <div class="map-ctrl-group">
+                <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Phóng to" @onclick="() => ZoomMapAsync(0.8)">+</button>
+                <button type="button" class="map-ctrl-btn fw-bold fs-6" title="Thu nhỏ" @onclick="() => ZoomMapAsync(-0.8)">−</button>
+            </div>
+        </div>
+
+        <div class="map-legend">
+            <div class="legend-item"><span class="legend-line legend-normal"></span> Đường bình thường</div>
+            <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường hỏng / đang sửa</div>
+        </div>
+    </main>
+</div>
+
+@code {
+    private const string MapElementId = "maplibre-admin-roads";
+
+    private sealed record RoadPreset(string Icon, string Label, string StatusType, string ReasonText);
+    private sealed record PeakNotePreset(string Icon, string Label, string Text);
+
+    private static readonly IReadOnlyList<RoadPreset> ClosureReasonPresets =
+    [
+        new("🛠️", "Thi công sửa chữa", "maintenance", "Thi công sửa chữa mặt đường, hạn chế phương tiện qua lại"),
+        new("🌧️", "Ngập úng cục bộ", "damaged", "Ngập úng cục bộ sau mưa lớn, tạm ngừng xe gầm thấp"),
+        new("🎖️", "Sự kiện / lễ tập trung", "closed", "Phục vụ sự kiện / lễ tập trung trong khuôn viên, phân luồng theo trực ban"),
+        new("🚦", "Cao điểm tan tầm / vào ca", "closed", "Điều tiết giờ cao điểm tan tầm / vào ca, ưu tiên xe nghiệp vụ")
+    ];
+
+    private static readonly IReadOnlyList<PeakNotePreset> PeakHourNotePresets =
+    [
+        new("⏱️", "Vào ca", "Giờ cao điểm vào ca: giảm tốc độ, ưu tiên làn đi thẳng"),
+        new("🚶", "Tan tầm", "Giờ cao điểm tan tầm: đông học viên đi bộ, hạn chế quay đầu"),
+        new("🚨", "Xe trực ban", "Giờ cao điểm: nhường đường cho xe trực ban và đoàn công tác")
+    ];
+
+    private DotNetObjectReference<RoadAdminTab>? dotNetRef;
+    private List<GraphEdgeDto> graphEdges = new();
+    private readonly Dictionary<string, RoadStatusRecord> draftBlockedRoads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> draftPeakNotes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, OpsTtlPreset> draftTtlPresets = new(StringComparer.OrdinalIgnoreCase);
+
+    private string searchKeyword = "";
+    private bool showOnlyBlocked;
+    private bool hasUnsavedChanges;
+    private bool isBusy;
+    private bool isDisposed;
+    private bool is3D = true;
+    private string? statusMessage;
+    private bool isError;
+
+    private IEnumerable<GraphEdgeDto> FilteredEdges => graphEdges
+        .Where(e => !showOnlyBlocked || draftBlockedRoads.ContainsKey(e.Id))
+        .Where(e => string.IsNullOrWhiteSpace(searchKeyword)
+            || e.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+            || e.Id.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
+            || (draftBlockedRoads.TryGetValue(e.Id, out var d)
+                && ((d.Reason?.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (GetPeakNote(e.Id)?.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase) ?? false))))
+        .OrderBy(e => e.Name)
+        .ThenBy(e => e.Id);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadGraphAsync();
+        await ReloadDraftFromServiceAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        dotNetRef = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("campusMapLibre.init", MapElementId, dotNetRef);
+        await JS.InvokeVoidAsync("campusMapLibre.setRoadPickMode", true);
+        await SyncMapAsync();
+    }
+
+    private async Task LoadGraphAsync()
+    {
+        try
+        {
+            var mapData = await MapDataService.GetMapDataAsync();
+            graphEdges = mapData.GraphEdges.ToList();
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi đọc JSON: {ex.Message}", true);
+        }
+    }
+
+    private async Task ReloadDraftFromServiceAsync()
+    {
+        var saved = await RoadStatusService.GetBlockedRoadsAsync();
+        draftBlockedRoads.Clear();
+        draftPeakNotes.Clear();
+        draftTtlPresets.Clear();
+        foreach (var r in saved)
+        {
+            draftBlockedRoads[r.RoadId] = r.Clone();
+            if (!string.IsNullOrWhiteSpace(r.PeakNote))
+            {
+                draftPeakNotes[r.RoadId] = r.PeakNote.Trim();
+            }
+
+            var lease = LeaseService.GetLease(r.RoadId);
+            draftTtlPresets[r.RoadId] = lease?.Preset
+                ?? (r.ExpiresAt.HasValue ? OpsTtlPreset.Hours2 : OpsTtlPreset.Indefinite);
+        }
+        hasUnsavedChanges = false;
+    }
+
+    private OpsTtlPreset GetRoadTtl(string roadId)
+        => draftTtlPresets.TryGetValue(roadId, out var preset) ? preset : OpsTtlPreset.Hours2;
+
+    private void SetRoadTtl(string roadId, OpsTtlPreset preset)
+    {
+        draftTtlPresets[roadId] = preset;
+        hasUnsavedChanges = true;
+    }
+
+    private string? GetPeakNote(string roadId)
+        => draftPeakNotes.TryGetValue(roadId, out var note) ? note : null;
+
+    private async Task ApplyClosurePresetAsync(RoadStatusRecord draft, RoadPreset preset)
+    {
+        draft.StatusType = preset.StatusType;
+        draft.Reason = preset.ReasonText;
+        await OnDraftMetadataChangedAsync();
+    }
+
+    private async Task ApplyPeakHourPresetAsync(string roadId, string text)
+    {
+        draftPeakNotes[roadId] = text;
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task SetPeakNoteAsync(string roadId, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            draftPeakNotes.Remove(roadId);
+        else
+            draftPeakNotes[roadId] = value.Trim();
+
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task ClearPeakNoteAsync(string roadId)
+    {
+        draftPeakNotes.Remove(roadId);
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task SyncMapAsync()
+    {
+        try
+        {
+            var payload = draftBlockedRoads.Values
+                .Select(r =>
+                {
+                    r.PeakNote = GetPeakNote(r.RoadId);
+                    return new BlockedRoadMapPayload(r.RoadId, r.StatusType, r.GetStatusLabel(), r.GetCombinedReason());
+                })
+                .ToArray();
+            await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    [JSInvokable]
+    public async Task OnRoadClicked(string roadId)
+    {
+        if (isDisposed || string.IsNullOrWhiteSpace(roadId)) return;
+        await ToggleRoadAsync(roadId);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ToggleRoadAsync(string roadId)
+    {
+        if (!graphEdges.Any(e => e.Id == roadId)) return;
+
+        if (!draftBlockedRoads.Remove(roadId))
+        {
+            draftBlockedRoads[roadId] = new RoadStatusRecord { RoadId = roadId, StatusType = "maintenance" };
+            draftTtlPresets.TryAdd(roadId, OpsTtlPreset.Hours2);
+        }
+        else
+        {
+            draftPeakNotes.Remove(roadId);
+            draftTtlPresets.Remove(roadId);
+        }
+
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task OnDraftMetadataChangedAsync()
+    {
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task ClearAllDraftBlocksAsync()
+    {
+        draftBlockedRoads.Clear();
+        draftPeakNotes.Clear();
+        draftTtlPresets.Clear();
+        hasUnsavedChanges = true;
+        await SyncMapAsync();
+    }
+
+    private async Task SaveChangesAsync()
+    {
+        isBusy = true;
+        try
+        {
+            var now = DateTimeOffset.Now;
+            foreach (var draft in draftBlockedRoads.Values)
+            {
+                draft.PeakNote = GetPeakNote(draft.RoadId);
+                draft.ExpiresAt = LeaseService.ResolveExpiry(GetRoadTtl(draft.RoadId), now);
+            }
+
+            await RoadStatusService.SaveBlockedRoadsAsync(draftBlockedRoads.Values);
+            hasUnsavedChanges = false;
+
+            LeaseService.SyncActiveRoads(draftBlockedRoads.Keys);
+            var edgeNameById = graphEdges.ToDictionary(e => e.Id, e => e.Name, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var draft in draftBlockedRoads.Values)
+            {
+                var roadName = edgeNameById.TryGetValue(draft.RoadId, out var name) ? name : draft.RoadId;
+                var combinedReason = draft.GetCombinedReason();
+
+                LeaseService.SetLease(
+                    draft.RoadId,
+                    roadName,
+                    draft.GetStatusLabel(),
+                    combinedReason,
+                    GetRoadTtl(draft.RoadId));
+            }
+
+            ShowMessage($"Đã lưu {draftBlockedRoads.Count} đoạn đường hỏng/đang sửa. Bản đồ và thuật toán tìm đường của người dùng đã được cập nhật.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi lưu dữ liệu: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task DiscardChangesAsync()
+    {
+        await ReloadDraftFromServiceAsync();
+        await SyncMapAsync();
+    }
+
+    private async Task Toggle3DAsync()
+    {
+        is3D = !is3D;
+        await JS.InvokeVoidAsync("campusMapLibre.setPitch", is3D ? 55 : 0);
+    }
+
+    private async Task ResetViewAsync()
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.resetView", is3D);
+    }
+
+    private async Task RotateMapAsync(double deltaDeg)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.rotateBy", deltaDeg);
+    }
+
+    private async Task ZoomMapAsync(double deltaZoom)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.zoomBy", deltaZoom);
+    }
+
+    private async Task FlyToRoadAsync(string roadId)
+    {
+        await JS.InvokeVoidAsync("campusMapLibre.flyToRoad", roadId);
+    }
+
+    private string GetRoadAccessBadge(GraphEdgeDto edge)
+    {
+        if (ShortestPathAlgorithm.IsEdgeAllowedForMode(edge, "car")) return "Ô tô/Xe máy/Đi bộ";
+        if (ShortestPathAlgorithm.IsEdgeAllowedForMode(edge, "motorbike")) return "Xe máy/Đi bộ";
+        return "Chỉ đi bộ";
+    }
+
+    private void ShowMessage(string msg, bool error = false)
+    {
+        statusMessage = msg;
+        isError = error;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        try
+        {
+            await JS.InvokeVoidAsync("campusMapLibre.dispose", MapElementId);
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+
+        dotNetRef?.Dispose();
+    }
+}

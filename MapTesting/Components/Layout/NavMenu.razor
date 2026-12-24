@@ -1,0 +1,67 @@
+﻿@* ============================================================================
+ * [NOTE] Components/Layout/NavMenu.razor - Nội dung ngăn kéo điều hướng bên trái
+ * - Gồm 3 phần: Drawer Header (logo + nút đóng), danh sách NavLink (Bản đồ khuôn viên "/",
+ *   Quản trị "/admin"), và Drawer Footer (tên Học viện song ngữ Việt - Anh).
+ * - Dùng `onclick` JS inline tự bỏ tick `#nav-drawer-toggle` ngay khi người dùng chọn mục.
+ * ============================================================================ *@
+<div class="drawer-header">
+    <a class="drawer-brand" href="" onclick="var cb = document.getElementById('nav-drawer-toggle'); if (cb) cb.checked = false;">
+        <span class="drawer-logo-wrap">
+            <img src="/images/logo-hoc-vien.png"
+                 alt="Logo Học viện Kỹ thuật và Công nghệ An ninh"
+                 class="drawer-logo" />
+        </span>
+        <div class="drawer-brand-text">
+            <div class="drawer-brand-title">HV KT&amp;CN AN NINH</div>
+            <div class="drawer-brand-subtitle">SmartMap • Bản đồ khuôn viên</div>
+        </div>
+    </a>
+
+    <label for="nav-drawer-toggle" class="drawer-close-btn" role="button" tabindex="0" title="Ẩn menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+    </label>
+</div>
+
+<div class="nav-scrollable" onclick="var cb = document.getElementById('nav-drawer-toggle'); if (cb) cb.checked = false;">
+    <div class="nav-section-label">Điều hướng</div>
+
+    <nav class="nav-list">
+        <div class="nav-item">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
+                    <line x1="9" y1="3" x2="9" y2="18"></line>
+                    <line x1="15" y1="6" x2="15" y2="21"></line>
+                </svg>
+                <span>Bản đồ khuôn viên</span>
+            </NavLink>
+        </div>
+
+        <div class="nav-item">
+            <NavLink class="nav-link" href="admin">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
+                    <path d="M9 22v-4h6v4"></path>
+                    <path d="M8 6h.01"></path>
+                    <path d="M16 6h.01"></path>
+                    <path d="M12 6h.01"></path>
+                    <path d="M12 10h.01"></path>
+                    <path d="M12 14h.01"></path>
+                    <path d="M16 10h.01"></path>
+                    <path d="M16 14h.01"></path>
+                    <path d="M8 10h.01"></path>
+                    <path d="M8 14h.01"></path>
+                </svg>
+                <span>Quản trị</span>
+            </NavLink>
+        </div>
+    </nav>
+</div>
+
+<div class="drawer-footer">
+    <div class="drawer-footer-org">Học viện Kỹ thuật và Công nghệ An ninh</div>
+    <div class="drawer-footer-en">Academy of Security Engineering &amp; Technology</div>
+</div>

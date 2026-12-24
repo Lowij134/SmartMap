@@ -1,0 +1,107 @@
+@* ============================================================================
+ * [NOTE] Components/Pages/Admin.razor - Trang Quản trị Hệ thống (InteractiveServer)
+ * - Hỗ trợ 5 route alias: /admin, /adminbuilding, /adminteachers, /adminroads, /adminparking.
+ * - Tổ chức thành 4 tab chính:
+ *   1. "buildings": <BuildingAdminTab /> (Quản lý tòa nhà & sơ đồ 2D)
+ *   2. "teachers" : <BuildingAdminTab Teachers="true" /> (dùng `@key` để re-init sạch state)
+ *   3. "roads"    : <RoadAdminTab /> (Đánh dấu tuyến đường hỏng/sửa trên bản đồ)
+ *   4. "parking"  : <ParkingAdminTab /> (Quản lý sức chứa & mô phỏng xe vào/ra)
+ * - Đặt `<RushHourSuggestionBanner />` ở đầu trang; khi bật lưu ý sẽ tự chuyển sang tab "roads".
+ * ============================================================================ *@
+@page "/admin"
+@page "/adminbuilding"
+@page "/adminteachers"
+@page "/adminroads"
+@page "/adminparking"
+@rendermode InteractiveServer
+@using MapTesting.Components.Admin
+@inject NavigationManager Nav
+
+<PageTitle>Quản trị Hệ thống - Học viện KT&amp;CN An ninh</PageTitle>
+
+<div class="admin-shell p-3">
+    <header class="admin-topbar d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+        <div class="d-flex align-items-center gap-3">
+            <span class="brand-accent-bar" aria-hidden="true"></span>
+            <div>
+                <h5 class="fw-bold mb-0 admin-title">Quản trị Hệ thống</h5>
+                <div class="admin-subtitle">
+                    Quản lý tòa nhà, sơ đồ tầng 2D, giảng viên, tuyến đường và bãi đỗ xe trên bản đồ
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="admin-main-tabs flex-wrap" role="tablist" aria-label="Chức năng quản trị">
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "buildings")"
+                        class="admin-main-tab @(activeTab == "buildings" ? "active" : "")"
+                        @onclick='() => activeTab = "buildings"'>
+                    🏢 Tòa nhà &amp; Sơ đồ 2D
+                </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "teachers")"
+                        class="admin-main-tab @(activeTab == "teachers" ? "active" : "")"
+                        @onclick='() => activeTab = "teachers"'>
+                    👨‍🏫 Giảng viên
+                </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "roads")"
+                        class="admin-main-tab @(activeTab == "roads" ? "active" : "")"
+                        @onclick='() => activeTab = "roads"'>
+                    🚧 Tuyến đường &amp; Sự cố
+                </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(activeTab == "parking")"
+                        class="admin-main-tab @(activeTab == "parking" ? "active" : "")"
+                        @onclick='() => activeTab = "parking"'>
+                    🅿️ Bãi đỗ xe
+                </button>
+            </div>
+
+            <a href="/" class="btn btn-light border admin-pill-btn text-secondary fw-semibold">
+                ← Quay lại Bản đồ
+            </a>
+        </div>
+    </header>
+
+    <RushHourSuggestionBanner OnApplyNotice="HandleRushHourNoticeApplied" />
+
+    @if (activeTab == "buildings")
+    {
+        <BuildingAdminTab @key="@("buildings")" />
+    }
+    else if (activeTab == "teachers")
+    {
+        <BuildingAdminTab Teachers="true" @key="@("teachers")" />
+    }
+    else if (activeTab == "roads")
+    {
+        <RoadAdminTab />
+    }
+    else
+    {
+        <ParkingAdminTab />
+    }
+</div>
+
+@code {
+    private string activeTab = "buildings";
+
+    protected override void OnInitialized()
+    {
+        var path = new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant();
+        if (path == "/adminteachers") activeTab = "teachers";
+        else if (path == "/adminroads") activeTab = "roads";
+        else if (path == "/adminparking") activeTab = "parking";
+    }
+
+    private void HandleRushHourNoticeApplied(string notice)
+    {
+        activeTab = "roads";
+    }
+}

@@ -1,0 +1,725 @@
+﻿@* ============================================================================
+ * [NOTE] Components/Admin/BuildingAdminTab.razor - Tab Quản trị Tòa nhà & Giảng viên
+ * - Component đa năng dùng tham số `[Parameter] public bool Teachers`:
+ *   + Teachers = false: Sửa thông tin tòa nhà (Tên, Mã, Số tầng, Đơn vị, Mô tả,
+ *     Khoa/Phòng trực thuộc, Ảnh đại diện) và sửa trực quan sơ đồ tầng 2D qua `<FloorPlan>`
+ *     với `RoomEditor` RenderFragment (thêm/sửa/xóa phòng, kiểm tra ràng buộc giảng viên).
+ *   + Teachers = true : Quản lý danh mục Khoa/Phòng & Bộ môn (đổi tên đồng bộ toàn hệ thống)
+ *     và CRUD hồ sơ Giảng viên (validate email, chức vụ, phòng thuộc tầng đã khai báo).
+ * - Upload ảnh đại diện (PNG/JPEG <= 10MB, kiểm tra magic bytes header thực tế!) lưu vào
+ *   `wwwroot/images/directory/{Guid}.{ext}`.
+ * - Lưu nguyên tử qua `CampusDirectory.Save()` (có kiểm tra Optimistic Concurrency Version).
+ * ============================================================================ *@
+@using MapTesting.Components.Map
+@using MapTesting.Models
+@using MapTesting.Services
+@inject CampusDirectory Store
+@inject IWebHostEnvironment Env
+@inject ILogger<BuildingAdminTab> Log
+@inject IJSRuntime JS
+
+<div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="admin-subtitle">
+        @(Teachers
+            ? "Quản lý danh bạ giảng viên, khoa/phòng, bộ môn và vị trí phòng làm việc đồng bộ trực tiếp lên bản đồ"
+            : "Quản lý thông tin tòa nhà, đơn vị trực thuộc, ảnh đại diện và chỉnh sửa sơ đồ tầng 2D trực quan")
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        @if (Teachers)
+        {
+            <button type="button"
+                    class="btn btn-outline-primary admin-pill-btn fw-semibold"
+                    @onclick="() => Edit(-1)">
+                + Thêm giảng viên
+            </button>
+        }
+        <button type="button"
+                class="btn btn-light border admin-pill-btn text-secondary fw-semibold"
+                disabled="@(data is null || busy)"
+                @onclick="Cancel">
+            Hoàn tác
+        </button>
+        <button type="button"
+                class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+                disabled="@(data is null || busy)"
+                @onclick="() => Save(false)">
+            💾 Lưu thay đổi
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <div role="status" class="alert @(error ? "alert-danger" : "alert-success") alert-dismissible fade show rounded-4 border-0 shadow-sm py-2 px-3 small mb-3">
+        @message
+        <button type="button" class="btn-close py-2" aria-label="Đóng thông báo" @onclick='() => message = ""'></button>
+    </div>
+}
+
+@if (data is not null)
+{
+    <div class="directory-grid">
+        <!-- CỘT TRÁI: DANH SÁCH TÒA NHÀ / GIẢNG VIÊN -->
+        <aside class="admin-card directory-sidebar d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold mb-0 admin-section-title">
+                    @(Teachers ? "👨‍🏫 Danh sách giảng viên" : "🏢 Danh sách tòa nhà")
+                </h6>
+                <span class="badge rounded-pill bg-primary-subtle text-primary">
+                    @(Teachers ? data.People.Count : data.Buildings.Count)
+                </span>
+            </div>
+
+            <div class="search-box mb-3">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input class="search-input"
+                       type="search"
+                       aria-label="Tìm trong danh sách"
+                       placeholder="@(Teachers ? "Tìm tên, khoa, SĐT..." : "Tìm tên, mã hoặc đơn vị...")"
+                       @bind="query"
+                       @bind:event="oninput" />
+                @if (!string.IsNullOrWhiteSpace(query))
+                {
+                    <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => query = ""'>✕</button>
+                }
+            </div>
+
+            <div class="directory-list custom-scroll flex-grow-1">
+                @if (Teachers)
+                {
+                    var matchedTeachers = data.People
+                        .Where(t => Match($"{t.Name} {t.JobTitle} {t.Faculty} {t.Department} {t.Phone}"))
+                        .ToList();
+
+                    @if (matchedTeachers.Count == 0)
+                    {
+                        <div class="text-center text-muted small py-4">Không tìm thấy giảng viên phù hợp.</div>
+                    }
+                    else
+                    {
+                        @foreach (var t in matchedTeachers)
+                        {
+                            var i = data.People.IndexOf(t);
+                            <button type="button"
+                                    class="directory-item @(i == index ? "picked" : "")"
+                                    @onclick="() => Edit(i)">
+                                <div class="directory-item-title">@t.Name</div>
+                                <div class="directory-item-meta">
+                                    @t.JobTitle · @t.Faculty@(string.IsNullOrWhiteSpace(t.Department) ? "" : " · " + t.Department)
+                                </div>
+                            </button>
+                        }
+                    }
+                }
+                else
+                {
+                    var matchedBuildings = data.Buildings
+                        .Where(b => Match($"{b.Name} {b.Code} {b.Unit}"))
+                        .ToList();
+
+                    @if (matchedBuildings.Count == 0)
+                    {
+                        <div class="text-center text-muted small py-4">Không tìm thấy tòa nhà phù hợp.</div>
+                    }
+                    else
+                    {
+                        @foreach (var b in matchedBuildings)
+                        {
+                            <button type="button"
+                                    class="directory-item @(b.FeatureId == building?.FeatureId ? "picked" : "")"
+                                    @onclick="() => Choose(b.FeatureId)">
+                                <div class="d-flex justify-content-between align-items-center gap-2">
+                                    <span class="directory-item-title text-truncate">@b.Name</span>
+                                    @if (!string.IsNullOrWhiteSpace(b.Code))
+                                    {
+                                        <span class="directory-item-code">@b.Code</span>
+                                    }
+                                </div>
+                                <div class="directory-item-meta">
+                                    @(PlaceDetails.Simple(b.FeatureId)
+                                        ? "Ảnh và mô tả điểm nhấn"
+                                        : $"{b.Rooms.Count} phòng · {b.Departments.Count} đơn vị")
+                                </div>
+                            </button>
+                        }
+                    }
+                }
+            </div>
+        </aside>
+
+        <!-- CỘT PHẢI: BIỂU MẪU CHỈNH SỬA -->
+        <section class="admin-card directory-editor">
+            @if (Teachers)
+            {
+                <details class="edit-plan mb-3">
+                    <summary class="d-flex align-items-center justify-content-between">
+                        <span>🏛️ Quản lý Khoa / Phòng và Bộ môn</span>
+                        <span class="badge rounded-pill bg-primary-subtle text-primary">
+                            @Units.Select(u => u.DepartmentName).Distinct().Count() đơn vị
+                        </span>
+                    </summary>
+                    <p class="small text-muted mt-2 mb-3">
+                        Đổi tên sẽ tự động cập nhật cả hồ sơ giảng viên và các tòa nhà liên quan. Hãy tạo khoa/phòng trước khi thêm bộ môn.
+                    </p>
+                    <div class="editor-line">
+                        <div>
+                            <label class="modern-label">Khoa / Phòng hiện có</label>
+                            <select class="form-select modern-input" @bind="oldFaculty" @bind:after="FacultySelected">
+                                <option value="">+ Tạo khoa hoặc phòng mới</option>
+                                @foreach (var f in Units.Select(u => u.DepartmentName).Distinct().Order())
+                                {
+                                    <option value="@f">@f</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="modern-label">Tên khoa / phòng</label>
+                            <input class="form-control modern-input" maxlength="150" placeholder="Nhập tên khoa hoặc phòng" @bind="newFaculty" />
+                        </div>
+                        <button type="button" class="btn btn-primary modern-btn fw-semibold" disabled="@busy" @onclick="() => SaveUnit(true)">
+                            @(oldFaculty == "" ? "Thêm đơn vị" : "Lưu tên")
+                        </button>
+                    </div>
+                    @if (oldFaculty != "")
+                    {
+                        <div class="editor-line mt-2">
+                            <div>
+                                <label class="modern-label">Bộ môn hiện có</label>
+                                <select class="form-select modern-input" @bind="oldGroup" @bind:after="GroupSelected">
+                                    <option value="">+ Tạo bộ môn mới</option>
+                                    @foreach (var g in Units.Where(u => u.DepartmentName == oldFaculty && u.SubjectGroup != "").Select(u => u.SubjectGroup).Distinct().Order())
+                                    {
+                                        <option value="@g">@g</option>
+                                    }
+                                </select>
+                            </div>
+                            <div>
+                                <label class="modern-label">Tên bộ môn</label>
+                                <input class="form-control modern-input" maxlength="150" placeholder="Nhập tên bộ môn" @bind="newGroup" />
+                            </div>
+                            <button type="button" class="btn btn-primary modern-btn fw-semibold" disabled="@busy" @onclick="() => SaveUnit(false)">
+                                @(oldGroup == "" ? "Thêm bộ môn" : "Lưu tên")
+                            </button>
+                        </div>
+                    }
+                </details>
+
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <h6 class="fw-bold mb-0 admin-section-title">
+                        @(index < 0 ? "➕ Thêm hồ sơ giảng viên mới" : "✏️ Cập nhật hồ sơ giảng viên")
+                    </h6>
+                    @if (index >= 0)
+                    {
+                        <span class="badge rounded-pill bg-light text-secondary border">Đang sửa #@((index + 1))</span>
+                    }
+                </div>
+                <p class="small text-muted mb-3">
+                    Thông tin được hiển thị công khai trên bản đồ. Chỉ nhập dữ liệu được phép công bố.
+                </p>
+
+                <div class="fields-grid">
+                    <div>
+                        <label class="modern-label">Họ tên và học vị *</label>
+                        <input class="form-control modern-input" placeholder="VD: TS. Nguyễn Văn A" @bind="name" />
+                    </div>
+                    <div>
+                        <label class="modern-label">Chức vụ</label>
+                        <select class="form-select modern-input" id="job-title" @bind="jobTitle">
+                            @foreach (var title in Titles)
+                            {
+                                <option value="@title">@title</option>
+                            }
+                            <option value="Khác">Khác</option>
+                        </select>
+                    </div>
+                    @if (jobTitle == "Khác")
+                    {
+                        <div>
+                            <label class="modern-label">Chức vụ khác *</label>
+                            <input maxlength="100" class="form-control modern-input" @bind="otherTitle" />
+                        </div>
+                    }
+                    <div>
+                        <label class="modern-label">Số điện thoại công vụ</label>
+                        <input class="form-control modern-input" type="tel" @bind="phone" />
+                    </div>
+                    <div>
+                        <label class="modern-label">Email công vụ</label>
+                        <input class="form-control modern-input" type="email" @bind="email" />
+                    </div>
+                    <div>
+                        <label class="modern-label">Môn giảng dạy (tùy chọn)</label>
+                        <input class="form-control modern-input" @bind="subjects" />
+                    </div>
+                    <div>
+                        <label class="modern-label">Lịch tiếp học viên</label>
+                        <input class="form-control modern-input" placeholder="VD: Thứ 3, 5 (14:00 - 16:30)" @bind="hours" />
+                    </div>
+                    <div>
+                        <label class="modern-label">Khoa / Phòng *</label>
+                        <select class="form-select modern-input" @bind="faculty" @bind:after="ResetGroup">
+                            <option value="">-- Chọn khoa hoặc phòng --</option>
+                            @foreach (var f in Units.Select(d => d.DepartmentName).Distinct().Order())
+                            {
+                                <option value="@f">@f</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="modern-label">Bộ môn (tùy chọn)</label>
+                        <select class="form-select modern-input" @bind="group">
+                            <option value="">Không chọn bộ môn</option>
+                            @foreach (var g in Units.Where(d => d.DepartmentName == faculty && d.SubjectGroup != "").Select(d => d.SubjectGroup).Distinct().Order())
+                            {
+                                <option value="@g">@g</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="modern-label">Tòa nhà *</label>
+                        <select class="form-select modern-input" @bind="place" @bind:after="ResetFloor">
+                            <option value="">-- Chọn tòa nhà --</option>
+                            @foreach (var b in data.Buildings.Where(x => !PlaceDetails.Simple(x.FeatureId) || x.FeatureId == place))
+                            {
+                                <option value="@b.FeatureId">@b.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="modern-label">Tầng *</label>
+                        <select class="form-select modern-input" @bind="floor" @bind:after="ResetRoom">
+                            <option value="-1">-- Chọn tầng --</option>
+                            @foreach (var n in Rooms.Select(r => r.FloorNumber).Distinct().Order())
+                            {
+                                <option value="@n">Tầng @n</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="modern-label">Phòng làm việc *</label>
+                        <select class="form-select modern-input" @bind="room">
+                            <option value="">-- Chọn phòng --</option>
+                            @foreach (var r in Rooms.Where(r => r.FloorNumber == floor))
+                            {
+                                <option value="@Label(r)">@r.RoomCode · @r.RoomName</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 mb-3">
+                    <small class="text-muted">Thêm phòng ở tab <strong>Tòa nhà &amp; Sơ đồ 2D</strong>. Chỉ các tầng đã có phòng mới hiển thị.</small>
+                    <label class="form-check d-inline-flex align-items-center gap-2 mb-0 small fw-semibold text-secondary">
+                        <input type="checkbox" class="form-check-input mt-0" @bind="sample" />
+                        Hồ sơ minh họa
+                    </label>
+                </div>
+            }
+            else if (building is { } b)
+            {
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <h6 class="fw-bold mb-0 admin-section-title">@b.Name</h6>
+                        <div class="small text-muted">Mã định danh bản đồ: <code>@b.FeatureId</code></div>
+                    </div>
+                    @if (!PlaceDetails.Simple(b.FeatureId))
+                    {
+                        <span class="badge rounded-pill bg-primary-subtle text-primary px-3 py-2">
+                            @(b.Floors > 0 ? $"{b.Floors} tầng · " : "")@b.Rooms.Count phòng
+                        </span>
+                    }
+                </div>
+
+                @if (PlaceDetails.Simple(b.FeatureId))
+                {
+                    <div class="mb-3">
+                        <label class="modern-label">Mô tả</label>
+                        <textarea class="form-control modern-input" rows="4" @bind="b.Description"></textarea>
+                        <div class="small text-muted mt-1">Nếu chưa tải ảnh riêng, hệ thống tự động dùng hình minh họa mặc định.</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="fields-grid">
+                        <div>
+                            <label class="modern-label">Tên tòa nhà *</label>
+                            <input class="form-control modern-input" @bind="b.Name" />
+                        </div>
+                        <div>
+                            <label class="modern-label">Mã tòa</label>
+                            <input class="form-control modern-input" @bind="b.Code" />
+                        </div>
+                        <div>
+                            <label class="modern-label">Số tầng (0 nếu chưa rõ)</label>
+                            <input type="number" min="0" max="100" class="form-control modern-input" @bind="b.Floors" />
+                        </div>
+                        <div>
+                            <label class="modern-label">Đơn vị quản lý</label>
+                            <input class="form-control modern-input" @bind="b.Unit" />
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="modern-label">Mô tả tòa nhà</label>
+                        <textarea class="form-control modern-input" rows="2" @bind="b.Description"></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="fw-bold mb-0 small text-uppercase text-secondary">
+                                Khoa / Phòng trực thuộc (@b.Departments.Count)
+                            </h6>
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold"
+                                    @onclick="() => b.Departments.Add(new BuildingDepartment { FeatureId = b.FeatureId })">
+                                + Thêm đơn vị
+                            </button>
+                        </div>
+                        <datalist id="units-list">
+                            @foreach (var unit in Units.Select(u => u.DepartmentName).Distinct().Order())
+                            {
+                                <option value="@unit"></option>
+                            }
+                        </datalist>
+
+                        @if (b.Departments.Count == 0)
+                        {
+                            <div class="small text-muted fst-italic">Chưa gán khoa/đơn vị trực thuộc cho tòa nhà này.</div>
+                        }
+                        else
+                        {
+                            <div class="d-flex flex-column gap-2">
+                                @foreach (var d in b.Departments.ToArray())
+                                {
+                                    <div class="d-flex align-items-center gap-2" @key="d">
+                                        <input class="form-control modern-input"
+                                               list="units-list"
+                                               aria-label="Khoa hoặc phòng trực thuộc"
+                                               placeholder="Tên khoa hoặc phòng"
+                                               @bind="d.DepartmentName" />
+                                        <button type="button"
+                                                class="btn btn-sm btn-soft-danger rounded-pill px-3 flex-shrink-0"
+                                                @onclick="() => b.Departments.Remove(d)">
+                                            Bỏ
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="edit-plan" @key="b">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div>
+                                <h6 class="fw-bold mb-0 admin-section-title">🗺️ Chỉnh sửa sơ đồ tầng 2D</h6>
+                                <div class="small text-muted">Chọn một phòng trên sơ đồ để sửa. Vị trí 1 nằm bên trái (để 0 để xếp theo mã).</div>
+                            </div>
+                            <div class="d-flex align-items-end gap-2">
+                                <div>
+                                    <label class="modern-label mb-1">Thêm ở tầng</label>
+                                    <input class="form-control modern-input" style="width: 90px;" type="number" min="0" max="100" @bind="newFloor" />
+                                </div>
+                                <button type="button" class="btn btn-outline-primary modern-btn fw-semibold" @onclick="AddRoom">
+                                    + Thêm phòng
+                                </button>
+                            </div>
+                        </div>
+
+                        <FloorPlan Building="b" ActiveRoom="activeRoom" OnPick="r => activeRoom = r">
+                            <RoomEditor Context="r">
+                                <div class="room-edit" @key="r">
+                                    <div class="fields-grid-compact">
+                                        <div>
+                                            <label class="modern-label">Tầng</label>
+                                            <input class="form-control modern-input" type="number" min="0" max="100" @bind="r.FloorNumber" />
+                                        </div>
+                                        <div>
+                                            <label class="modern-label">Vị trí</label>
+                                            <input class="form-control modern-input" type="number" min="0" @bind="r.Position" />
+                                        </div>
+                                        <div>
+                                            <label class="modern-label">Mã phòng *</label>
+                                            <input class="form-control modern-input" @bind="r.RoomCode" />
+                                        </div>
+                                        <div>
+                                            <label class="modern-label">Sức chứa</label>
+                                            <input class="form-control modern-input" type="number" min="0" @bind="r.Capacity" />
+                                        </div>
+                                    </div>
+                                    <div class="editor-line mt-2">
+                                        <div>
+                                            <label class="modern-label">Tên phòng *</label>
+                                            <input class="form-control modern-input" @bind="r.RoomName" @bind:event="oninput" />
+                                        </div>
+                                        <div>
+                                            <label class="modern-label">Loại phòng</label>
+                                            <select class="form-select modern-input"
+                                                    id="room-kind"
+                                                    value="@RoomRules.Choice(r)"
+                                                    @onchange='e => RoomRules.Set(r, e.Value?.ToString() == "Khác" ? "" : e.Value?.ToString() ?? "")'>
+                                                @foreach (var kind in RoomRules.Choices)
+                                                {
+                                                    <option value="@kind">@kind</option>
+                                                }
+                                                <option value="Khác">Phòng khác</option>
+                                            </select>
+                                        </div>
+                                        @if (RoomRules.Choice(r) == "Khác")
+                                        {
+                                            <div>
+                                                <label class="modern-label">Loại phòng khác *</label>
+                                                <input id="custom-kind"
+                                                       class="form-control modern-input"
+                                                       maxlength="80"
+                                                       value="@r.RoomType"
+                                                       @onchange='e => RoomRules.Set(r, e.Value?.ToString()?.Trim() ?? "")' />
+                                            </div>
+                                        }
+                                        <button type="button" class="btn btn-soft-danger modern-btn fw-semibold" @onclick="() => RemoveRoom(r)">
+                                            Xóa phòng
+                                        </button>
+                                    </div>
+                                </div>
+                            </RoomEditor>
+                        </FloorPlan>
+                    </div>
+                }
+            }
+
+            <!-- ẢNH ĐẠI DIỆN & LƯU -->
+            <div class="photo-section pt-3 mt-3 border-top">
+                <label class="modern-label">🖼️ Ảnh đại diện</label>
+                @if (!string.IsNullOrWhiteSpace(photo))
+                {
+                    <div class="d-flex align-items-center gap-3 mb-2">
+                        <img src="@photo" alt="Ảnh đại diện" class="preview-photo" />
+                        <button type="button" class="btn btn-sm btn-soft-danger rounded-pill px-3" @onclick='() => photo = ""'>
+                            Bỏ ảnh
+                        </button>
+                    </div>
+                }
+                <InputFile @key="photoKey" OnChange="Upload" accept="image/jpeg,image/png" class="form-control modern-input" />
+                <div class="small text-muted mt-1 mb-3">Định dạng JPG hoặc PNG, tối đa 10 MB. Nhớ lưu trước khi chuyển mục.</div>
+
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" class="btn btn-primary admin-pill-btn fw-semibold shadow-sm" disabled="@busy" @onclick="() => Save(false)">
+                        💾 Lưu thay đổi
+                    </button>
+                    <button type="button" class="btn btn-light border admin-pill-btn text-secondary fw-semibold" @onclick="Cancel">
+                        Hủy thay đổi
+                    </button>
+                    @if (Teachers && index >= 0)
+                    {
+                        <button type="button" class="btn btn-soft-danger admin-pill-btn fw-semibold ms-auto" disabled="@busy" @onclick="() => Save(true)">
+                            🗑️ Xóa giảng viên
+                        </button>
+                    }
+                </div>
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Teachers { get; set; }
+    DirectoryData? data;
+    BuildingInfo? building;
+    string query = "", message = "", name = "", phone = "", email = "", subjects = "", hours = "", faculty = "", group = "", place = "", room = "", photo = "";
+    static readonly string[] Titles = ["Trưởng khoa", "Phó khoa", "Trưởng phòng", "Phó phòng", "Giáo viên chủ nhiệm", "Trưởng bộ môn", "Phó trưởng bộ môn", "Giảng viên", "Trợ giảng"];
+    string jobTitle = "Giảng viên", otherTitle = "";
+    bool busy, error, sample;
+    int index = -1, floor = -1, photoKey;
+
+    IEnumerable<AcademicUnit> Units => data!.Units.Concat(data.Buildings.SelectMany(b => b.Departments)
+        .Select(d => new AcademicUnit(d.DepartmentName, d.SubjectGroup))).Distinct();
+
+    string oldFaculty = "", oldGroup = "", newFaculty = "", newGroup = "";
+    void FacultySelected() { newFaculty = oldFaculty; oldGroup = newGroup = ""; }
+    void GroupSelected() => newGroup = oldGroup;
+
+    async Task SaveUnit(bool isFaculty)
+    {
+        if (busy || data == null) return;
+        var unitName = (isFaculty ? newFaculty : newGroup).Trim();
+        if (unitName == "" || (!isFaculty && oldFaculty == "")) { Fail("Hãy điền tên đơn vị."); return; }
+        var original = isFaculty ? oldFaculty : oldGroup;
+        if (original == unitName) { Fail("Hãy nhập tên mới."); return; }
+        var names = isFaculty ? Units.Select(d => d.DepartmentName) : Units.Where(d => d.DepartmentName == oldFaculty).Select(d => d.SubjectGroup);
+        if (names.Any(n => n != original && n.Equals(unitName, StringComparison.OrdinalIgnoreCase))) { Fail("Tên này đã có trong danh mục."); return; }
+        busy = true;
+        try
+        {
+            var copy = System.Text.Json.JsonSerializer.Deserialize<DirectoryData>(System.Text.Json.JsonSerializer.Serialize(data))!;
+            bool Hit(string f, string g) => original != "" && f == oldFaculty && (isFaculty || g == oldGroup);
+            AcademicUnit Update(AcademicUnit u) => !Hit(u.DepartmentName, u.SubjectGroup) ? u :
+                isFaculty ? u with { DepartmentName = unitName } : u with { SubjectGroup = unitName };
+            copy.Units = copy.Units.Select(Update).ToList();
+            copy.Units.Add(isFaculty ? new(unitName, "") : new(oldFaculty, unitName));
+            copy.Units = copy.Units.Distinct().ToList();
+            foreach (var d in copy.Buildings.SelectMany(b => b.Departments).Where(d => Hit(d.DepartmentName, d.SubjectGroup)))
+                if (isFaculty) d.DepartmentName = unitName; else d.SubjectGroup = unitName;
+            copy.People = copy.People.Select(t => !Hit(t.Faculty, t.Department) ? t :
+                isFaculty ? t with { Faculty = unitName } : t with { Department = unitName }).ToList();
+            await Store.Save(copy);
+            data = copy;
+            if (Hit(faculty, group)) { if (isFaculty) faculty = unitName; else group = unitName; }
+            if (isFaculty) { oldFaculty = unitName; FacultySelected(); } else { oldGroup = newGroup = unitName; }
+            error = false; message = isFaculty ? "Đã lưu đơn vị." : "Đã lưu bộ môn.";
+        }
+        catch (InvalidOperationException e) { Fail(e.Message); }
+        catch (Exception e) { Log.LogError(e, "Save unit"); Fail("Không lưu được đơn vị."); }
+        finally { busy = false; }
+    }
+
+    int newFloor = 1;
+    BuildingRoom? activeRoom;
+    Dictionary<BuildingRoom, string> originalRooms = new();
+
+    void AddRoom()
+    {
+        if (building == null || newFloor < 0 || newFloor > 100) { Fail("Chọn tầng từ 0 đến 100."); return; }
+        int i = 1;
+        while (building.Rooms.Any(r => r.RoomCode == $"{newFloor}{i:00}")) i++;
+        activeRoom = new() { FeatureId = building.FeatureId, FloorNumber = newFloor, RoomCode = $"{newFloor}{i:00}", RoomName = RoomRules.TypeFor(building.FeatureId) ?? "Phòng học", RoomType = RoomRules.TypeFor(building.FeatureId) ?? "Phòng học" };
+        building.Rooms.Add(activeRoom);
+        if (building.Floors > 0) building.Floors = Math.Max(building.Floors, newFloor);
+    }
+
+    void RemoveRoom(BuildingRoom r)
+    {
+        if (originalRooms.TryGetValue(r, out var original) && data!.People.Any(t => t.BuildingId == building!.FeatureId && t.Room == original))
+        { Fail("Cần chuyển giảng viên sang phòng khác trước khi xóa."); return; }
+        building!.Rooms.Remove(r); activeRoom = null;
+    }
+
+    IEnumerable<BuildingRoom> Rooms => data!.Buildings.FirstOrDefault(b => b.FeatureId == place)?.Rooms ?? [];
+    static string Label(BuildingRoom r) => $"Phòng {r.RoomCode} · Tầng {r.FloorNumber}";
+    bool Match(string text) => Lecturer.Fold(text).Contains(Lecturer.Fold(query.Trim()));
+    void ResetFloor() { floor = -1; ResetRoom(); }
+    void ResetRoom() => room = "";
+    void ResetGroup() => group = "";
+    void Fail(string msg) { message = msg; error = true; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            data = await Store.Read();
+            if (Teachers) Edit(data.People.Count > 0 ? 0 : -1);
+            else if (data.Buildings.Count > 0) Choose(data.Buildings.First().FeatureId);
+        }
+        catch (Exception e) { Log.LogError(e, "Load directory"); Fail("Không đọc được danh bạ. Kiểm tra tệp dữ liệu và quyền truy cập."); }
+    }
+
+    void Choose(string id)
+    {
+        building = System.Text.Json.JsonSerializer.Deserialize<BuildingInfo>(
+            System.Text.Json.JsonSerializer.Serialize(data!.Buildings.First(b => b.FeatureId == id)))!;
+        originalRooms = building.Rooms.ToDictionary(r => r, Label); activeRoom = null; newFloor = 1;
+        photo = building.ImageUrl; photoKey++; message = "";
+    }
+
+    void Edit(int i)
+    {
+        index = i; message = ""; photoKey++;
+        var t = i < 0 ? null : data!.People[i];
+        var title = string.IsNullOrWhiteSpace(t?.JobTitle) ? "Giảng viên" : t.JobTitle;
+        jobTitle = Titles.Contains(title) ? title : "Khác";
+        otherTitle = jobTitle == "Khác" ? title : "";
+        name = t?.Name ?? ""; phone = t?.Phone ?? ""; email = t?.Email ?? ""; hours = t?.Hours ?? "";
+        subjects = t?.Subjects ?? ""; faculty = t?.Faculty ?? ""; group = t?.Department ?? "";
+        place = t?.BuildingId ?? ""; room = t?.Room ?? ""; photo = t?.Photo ?? ""; sample = t?.Sample ?? false;
+        floor = Rooms.FirstOrDefault(r => Label(r) == room)?.FloorNumber ?? -1;
+    }
+
+    void Cancel() { if (Teachers) Edit(index); else if (building is not null) Choose(building.FeatureId); }
+
+    async Task Upload(InputFileChangeEventArgs args)
+    {
+        if (busy) return;
+        busy = true;
+        var key = photoKey;
+        try
+        {
+            var file = args.File;
+            if (file.Size > 10485760) { Fail("Ảnh vượt quá 10 MB."); return; }
+            await using var stream = file.OpenReadStream(10485760);
+            using var ms = new MemoryStream(); await stream.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var ext = bytes.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ? ".png" :
+                bytes.Take(3).SequenceEqual(new byte[] { 255, 216, 255 }) ? ".jpg" : "";
+            if (ext == "") { Fail("Chọn ảnh PNG hoặc JPEG hợp lệ."); return; }
+            var folder = Path.Combine(Env.WebRootPath, "images", "directory");
+            Directory.CreateDirectory(folder);
+            var fn = Guid.NewGuid() + ext;
+            await File.WriteAllBytesAsync(Path.Combine(folder, fn), bytes);
+            if (key == photoKey) { photo = "/images/directory/" + fn; message = ""; }
+        }
+        catch (Exception e) { Log.LogError(e, "Image"); Fail("Không tải được ảnh."); }
+        finally { busy = false; }
+    }
+
+    async Task Save(bool delete)
+    {
+        if (busy || data == null) return;
+        busy = true;
+        try
+        {
+            var copy = new DirectoryData { Version = data.Version, Units = [.. data.Units], Buildings = [.. data.Buildings], People = [.. data.People] };
+            if (Teachers)
+            {
+                if (delete)
+                {
+                    if (index < 0 || !await JS.InvokeAsync<bool>("confirm", $"Xóa hồ sơ {data.People[index].Name}?")) return;
+                    copy.People.RemoveAt(index);
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(faculty) || !Units.Any(d => d.DepartmentName == faculty && (group == "" || d.SubjectGroup == group)) ||
+                       !Rooms.Any(r => Label(r) == room && r.FloorNumber == floor))
+                    { Fail("Nhập họ tên và chọn khoa hoặc phòng trực thuộc, tòa nhà, tầng và phòng làm việc."); return; }
+                    if (email.Trim() != "" && !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email.Trim()))
+                    { Fail("Email chưa đúng định dạng."); return; }
+                    var role = jobTitle == "Khác" ? otherTitle.Trim() : jobTitle;
+                    if (role == "") { Fail("Hãy nhập chức vụ khác."); return; }
+                    var t = new Lecturer(name.Trim(), faculty, group, subjects.Trim(), place, room, hours.Trim(), email.Trim(), phone.Trim(), photo, sample, role);
+                    if (copy.People.Where((_, i) => i != index).Contains(t)) { Fail("Hồ sơ này đã có trong danh bạ."); return; }
+                    if (index < 0) copy.People.Add(t); else copy.People[index] = t;
+                }
+            }
+            else if (building is { } b)
+            {
+                if (string.IsNullOrWhiteSpace(b.Name) || b.Floors is < 0 or > 100) { Fail("Kiểm tra tên tòa và số tầng."); return; }
+                foreach (var d in b.Departments) { d.DepartmentName = d.DepartmentName.Trim(); d.SubjectGroup = ""; }
+                foreach (var r in b.Rooms) r.RoomCode = r.RoomCode.Trim();
+                if (b.Departments.Any(d => d.DepartmentName == "") || b.Departments.Select(d => d.DepartmentName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != b.Departments.Count) { Fail("Nhập tên khoa hoặc phòng và tránh trùng tên."); return; }
+                if (b.Rooms.Any(r => string.IsNullOrWhiteSpace(r.RoomType))) { Fail("Hãy nhập loại phòng khác trước khi lưu."); return; }
+                if (b.Rooms.Any(r => r.Position < 0 || r.RoomCode == "" || string.IsNullOrWhiteSpace(r.RoomName) || r.FloorNumber < 0 || r.FloorNumber > 100 ||
+                    (b.Floors > 0 && r.FloorNumber > b.Floors) || r.Capacity < 0) ||
+                    b.Rooms.Select(r => r.RoomCode).Distinct(StringComparer.OrdinalIgnoreCase).Count() != b.Rooms.Count)
+                { Fail("Kiểm tra tên phòng, mã trùng, tầng và sức chứa."); return; }
+                b.Name = b.Name.Trim(); b.ImageUrl = string.IsNullOrWhiteSpace(photo) ? PlaceDetails.Image(b.FeatureId) : photo; b.UpdatedAt = DateTime.Now;
+                copy.Buildings[copy.Buildings.FindIndex(x => x.FeatureId == b.FeatureId)] = b;
+                var moved = b.Rooms.Where(originalRooms.ContainsKey).ToDictionary(r => originalRooms[r], Label);
+                copy.People = copy.People.Select(t => t.BuildingId == b.FeatureId && moved.TryGetValue(t.Room, out var label) ? t with { Room = label } : t).ToList();
+                foreach (var t in copy.People)
+                {
+                    if ((t.BuildingId == b.FeatureId && !b.Rooms.Any(r => Label(r) == t.Room)) ||
+                       !copy.Units.Any(u => u.DepartmentName == t.Faculty && (string.IsNullOrWhiteSpace(t.Department) || u.SubjectGroup == t.Department)))
+                    { Fail($"Phòng hoặc bộ môn đang được {t.Name} sử dụng. Hãy chuyển hồ sơ trước."); return; }
+                }
+            }
+            await Store.Save(copy);
+            data = copy;
+            if (Teachers) Edit(delete ? -1 : index < 0 ? data.People.Count - 1 : index);
+            else Choose(building!.FeatureId);
+            error = false; message = delete ? "Đã xóa hồ sơ giảng viên." : "Đã lưu thay đổi và đồng bộ lên bản đồ.";
+        }
+        catch (InvalidOperationException e) { Fail(e.Message); }
+        catch (Exception e) { Log.LogError(e, "Save directory"); Fail("Không lưu được. Kiểm tra quyền ghi App_Data."); }
+        finally { busy = false; }
+    }
+}

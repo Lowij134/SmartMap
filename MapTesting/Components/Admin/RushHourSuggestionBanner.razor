@@ -1,0 +1,181 @@
+﻿@* ============================================================================
+ * [NOTE] Components/Admin/RushHourSuggestionBanner.razor - Banner gợi ý bật lưu ý giờ cao điểm
+ * - Tự nhận diện khung giờ cao điểm thực tế qua `RushHourAdvisor.DetectCurrentWindow()`
+ *   và hỗ trợ nút "Mô phỏng khung giờ cao điểm (Demo)" cho mục đích trình diễn.
+ * - Hỗ trợ bật lưu ý 1 chạm (`LeaseService.SetRushHourNotice`) và tắt lưu ý (`ClearRushHourNotice`),
+ *   lắng nghe sự kiện `LeaseService.OnChanged` và hủy đăng ký trong `Dispose()`.
+ * - Chứa khối `<style>` nội bộ cho `.rush-banner` (live / simulated / live-active).
+ * ============================================================================ *@
+@using MapTesting.Services
+@inject RoadTtlLeaseService LeaseService
+@implements IDisposable
+
+@{
+    var activeGlobalNotice = LeaseService.GetActiveRushHourNotice();
+}
+
+@if (activeGlobalNotice is not null)
+{
+    <div class="rush-banner live-active mb-3" role="status">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-start gap-2">
+                <span class="rush-icon" aria-hidden="true">📢</span>
+                <div>
+                    <div class="fw-bold small text-success-emphasis">
+                        Đang phát lưu ý giờ cao điểm lên bản đồ người dùng — @activeGlobalNotice.WindowLabel
+                        <span class="rush-time">(Từ @activeGlobalNotice.ActivatedAt.ToString("HH:mm"))</span>
+                    </div>
+                    <div class="small text-secondary mt-0.5">
+                        @activeGlobalNotice.Notice
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button"
+                        class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold"
+                        @onclick="ClearGlobalNotice">
+                    Tắt lưu ý trên bản đồ
+                </button>
+            </div>
+        </div>
+    </div>
+}
+else if (!dismissed && ActiveWindow is not null)
+{
+    <div class="rush-banner @(isSimulated ? "simulated" : "live") mb-3" role="status">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-start gap-2">
+                <span class="rush-icon" aria-hidden="true">🚦</span>
+                <div>
+                    <div class="fw-bold small">
+                        @(isSimulated ? "[Demo] " : "")Hiện đang trong khung giờ cao điểm học viện — @ActiveWindow.Label
+                        <span class="rush-time">(@ActiveWindow.Start.ToString("HH:mm") – @ActiveWindow.End.ToString("HH:mm"))</span>
+                    </div>
+                    <div class="small text-secondary mt-0.5">
+                        @ActiveWindow.SuggestedNotice
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button"
+                        class="btn btn-sm @(applied ? "btn-success" : "btn-warning") text-dark fw-semibold rounded-pill px-3"
+                        @onclick="ApplyOneTapAsync">
+                    @(applied ? "✓ Đã bật lưu ý" : "⚡ Bật lưu ý ngay")
+                </button>
+
+                <button type="button"
+                        class="btn btn-sm btn-light border rounded-pill px-2.5"
+                        title="Bật/tắt giả lập khung giờ cao điểm để demo"
+                        @onclick="ToggleSimulate">
+                    @(isSimulated ? "Tắt giả lập" : "Test demo")
+                </button>
+
+                <button type="button"
+                        class="btn-close small"
+                        aria-label="Ẩn gợi ý"
+                        @onclick="() => dismissed = true"></button>
+            </div>
+        </div>
+    </div>
+}
+else if (dismissed || ActiveWindow is null)
+{
+    <div class="d-flex justify-content-end mb-2">
+        <button type="button"
+                class="btn btn-link btn-sm text-decoration-none text-secondary p-0"
+                @onclick="ToggleSimulate">
+            @(isSimulated ? "Tắt giả lập giờ cao điểm" : "🚦 Mô phỏng khung giờ cao điểm (Demo)")
+        </button>
+    </div>
+}
+
+<style>
+    .rush-banner {
+        border-radius: 14px;
+        padding: 10px 14px;
+        border: 1px solid #fdba74;
+        background: linear-gradient(90deg, #fff7ed 0%, #fefce8 100%);
+        box-shadow: 0 3px 10px rgba(194, 65, 12, 0.07);
+    }
+
+        .rush-banner.simulated {
+            border-style: dashed;
+            border-color: #f59e0b;
+        }
+
+        .rush-banner.live-active {
+            border-color: #86efac;
+            background: linear-gradient(90deg, #f0fdf4 0%, #fefce8 100%);
+        }
+
+    .rush-icon {
+        font-size: 18px;
+        line-height: 1.2;
+    }
+
+    .rush-time {
+        font-weight: 600;
+        color: #c2410c;
+        margin-left: 4px;
+    }
+</style>
+
+@code {
+    [Parameter] public EventCallback<string> OnApplyNotice { get; set; }
+
+    private RushHourWindow? detectedWindow;
+    private bool isSimulated;
+    private bool dismissed;
+    private bool applied;
+    private bool _disposed;
+
+    private RushHourWindow? ActiveWindow => isSimulated
+        ? RushHourAdvisor.GetNextOrActiveWindow()
+        : detectedWindow;
+
+    protected override void OnInitialized()
+    {
+        detectedWindow = RushHourAdvisor.DetectCurrentWindow();
+        LeaseService.OnChanged += HandleLeaseChanged;
+    }
+
+    private void ToggleSimulate()
+    {
+        isSimulated = !isSimulated;
+        dismissed = false;
+        applied = false;
+    }
+
+    private async Task ApplyOneTapAsync()
+    {
+        if (ActiveWindow is null) return;
+
+        applied = true;
+        LeaseService.SetRushHourNotice(ActiveWindow.SuggestedNotice, ActiveWindow.Label);
+
+        if (OnApplyNotice.HasDelegate)
+        {
+            await OnApplyNotice.InvokeAsync(ActiveWindow.SuggestedNotice);
+        }
+    }
+
+    private void ClearGlobalNotice()
+    {
+        applied = false;
+        LeaseService.ClearRushHourNotice();
+    }
+
+    private void HandleLeaseChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        LeaseService.OnChanged -= HandleLeaseChanged;
+    }
+}

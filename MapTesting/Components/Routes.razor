@@ -1,0 +1,11 @@
+﻿@* ============================================================================
+ * [NOTE] Components/Routes.razor - Cấu hình bộ định tuyến Blazor Router
+ * - Quét toàn bộ trang `@page` trong Assembly của Program.
+ * - Gán DefaultLayout = MainLayout và tự động focus vào thẻ `h1` khi chuyển trang.
+ * ============================================================================ *@
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+</Router>

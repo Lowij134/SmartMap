@@ -1,0 +1,154 @@
+/* ============================================================================
+ * [NOTE] Components/Admin/BuildingAdminTab.razor.css - CSS Isolation cho BuildingAdminTab
+ * - Lưới 2 cột `.directory-grid` (sidebar 260-310px + editor bên phải), danh sách chọn
+ *   `.directory-item`, form lưới responsive (`.fields-grid`), khung sửa sơ đồ 2D (`.edit-plan`,
+ *   `.room-edit`), ảnh preview và responsive <=991.98px.
+ * ============================================================================ */
+.directory-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.admin-section-title {
+    color: var(--brand-blue-deep, #003A63);
+    font-size: 0.95rem;
+}
+
+.directory-sidebar {
+    max-height: calc(100vh - 230px);
+    min-height: 420px;
+}
+
+.directory-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.directory-item {
+    width: 100%;
+    text-align: left;
+    background: #FFFFFF;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-radius: 14px;
+    padding: 10px 12px;
+    transition: all 0.16s ease;
+    cursor: pointer;
+}
+
+.directory-item:hover {
+    background: var(--surface-subtle, #F7FAFD);
+    border-color: var(--brand-blue-border, #B3D9F2);
+}
+
+.directory-item.picked {
+    background: var(--brand-blue-soft, #EBF5FC);
+    border-color: var(--brand-blue, #0076BE);
+    box-shadow: 0 2px 8px rgba(0, 118, 190, 0.12);
+}
+
+.directory-item-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-primary, #0B2540);
+}
+
+.directory-item.picked .directory-item-title {
+    color: var(--brand-blue-deep, #003A63);
+}
+
+.directory-item-code {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #E9F2F9;
+    color: var(--brand-blue-deep, #003A63);
+    flex-shrink: 0;
+}
+
+.directory-item-meta {
+    font-size: 11.5px;
+    color: var(--text-muted, #698099);
+    margin-top: 2px;
+}
+
+.directory-editor {
+    min-width: 0;
+}
+
+.fields-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.fields-grid-compact {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+    gap: 10px;
+}
+
+.editor-line {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.editor-line > div {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.edit-plan {
+    background: var(--surface-subtle, #F7FAFD);
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    padding: 16px;
+    border-radius: 16px;
+    margin: 16px 0;
+    min-width: 0;
+}
+
+.edit-plan > summary {
+    font-weight: 700;
+    color: var(--brand-blue-deep, #003A63);
+    cursor: pointer;
+    list-style: none;
+}
+
+.edit-plan > summary::-webkit-details-marker {
+    display: none;
+}
+
+.room-edit {
+    background: var(--brand-blue-soft, #EBF5FC);
+    border: 1px solid var(--brand-blue-border, #B3D9F2);
+    padding: 14px;
+    margin: 12px 0 4px;
+    border-radius: 14px;
+}
+
+.preview-photo {
+    max-height: 110px;
+    max-width: 180px;
+    object-fit: cover;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+}
+
+@media (max-width: 991.98px) {
+    .directory-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .directory-sidebar {
+        max-height: 280px;
+        min-height: 0;
+    }
+}

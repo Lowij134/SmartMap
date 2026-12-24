@@ -1,0 +1,394 @@
+/* ============================================================================
+ * [NOTE] wwwroot/css/campus-admin.css - [LEGACY / KHÔNG ĐƯỢC IMPORT TRONG App.razor]
+ * - File CSS cũ của các tab Admin trước khi tách sang Blazor CSS Isolation
+ *   (BuildingAdminTab.razor.css và RoadAdminTab.razor.css).
+ * - Hiện App.razor KHÔNG nạp file này; giữ lại để tham khảo hoặc có thể dọn dẹp sau.
+ * ============================================================================ */
+/* ==================== CSS QUẢN TRỊ TÒA NHÀ & TUYẾN ĐƯỜNG ==================== */
+
+/* Tab Tòa nhà (BuildingAdminTab) */
+.admin-sidebar {
+    height: 78vh;
+    position: sticky;
+    top: calc(var(--topbar-height, 60px) + 14px);
+}
+
+.section-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted, #698099);
+}
+
+.count-pill {
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--brand-blue-soft, #EBF5FC);
+    color: var(--brand-blue-dark, #005A94);
+    padding: 2px 10px;
+    border-radius: 999px;
+}
+
+.step-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    background: var(--brand-blue-soft, #EBF5FC);
+    color: var(--brand-blue, #0076BE);
+    border: 1px solid var(--brand-blue-border, #B3D9F2);
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.id-pill {
+    font-size: 11px;
+    font-weight: 600;
+    background: #EDF4FA;
+    color: var(--text-secondary, #3D5670);
+    padding: 3px 10px;
+    border-radius: 999px;
+}
+
+.floor-badge {
+    background-color: var(--brand-blue-deep, #003A63);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+.building-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.building-item {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: #FFFFFF;
+    padding: 8px 10px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: all 0.16s ease;
+    cursor: pointer;
+}
+
+.building-item:hover {
+    background: var(--surface-subtle, #F7FAFD);
+    border-color: var(--border-subtle, #DAE5F0);
+}
+
+.building-item.active {
+    background: var(--brand-blue-soft, #EBF5FC);
+    border-color: var(--brand-blue-border, #B3D9F2);
+    box-shadow: 0 2px 8px rgba(0, 118, 190, 0.1);
+}
+
+.building-thumb {
+    width: 48px;
+    height: 38px;
+    object-fit: cover;
+    border-radius: 10px;
+    flex-shrink: 0;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+}
+
+.b-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary, #0B2540);
+}
+
+.building-item.active .b-name {
+    color: var(--brand-blue-dark, #005A94);
+}
+
+.b-code {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #EDF4FA;
+    color: var(--text-secondary, #3D5670);
+    flex-shrink: 0;
+}
+
+.building-item.active .b-code {
+    background: var(--brand-blue, #0076BE);
+    color: #FFFFFF;
+}
+
+.b-meta {
+    font-size: 11.5px;
+    color: var(--text-muted, #698099);
+    margin-top: 2px;
+}
+
+.empty-state-card {
+    min-height: 55vh;
+}
+
+.empty-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 18px;
+    background: var(--brand-blue-soft, #EBF5FC);
+    border: 1px solid var(--brand-blue-border, #B3D9F2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+}
+
+.preview-wrap {
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    background: var(--surface-subtle, #F7FAFD);
+}
+
+.preview-img {
+    width: 100%;
+    height: 195px;
+    object-fit: cover;
+    display: block;
+}
+
+.soft-form-box {
+    background: var(--surface-subtle, #F7FAFD);
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-radius: 16px;
+    padding: 12px;
+}
+
+.dept-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    max-height: 295px;
+    padding-right: 4px;
+}
+
+.dept-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface-subtle, #F7FAFD);
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-left: 3px solid var(--brand-blue, #0076BE);
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+.confirm-modal-backdrop {
+    background-color: rgba(0, 32, 58, 0.48);
+    backdrop-filter: blur(4px);
+    z-index: 1060;
+}
+
+.confirm-modal-content {
+    border-radius: 24px;
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    box-shadow: 0 20px 45px rgba(0, 32, 58, 0.25);
+}
+
+.confirm-danger-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    background: var(--brand-red-soft, #FEF2F2);
+    color: var(--brand-red, #E01A24);
+    border: 1px solid var(--brand-red-border, #FECACA);
+    font-size: 20px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.confirm-warning-box {
+    background: #FFF7ED;
+    color: #9A3412;
+    border: 1px solid #FED7AA;
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+/* Tab Tuyến đường (RoadAdminTab) */
+.unsaved-bar {
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    color: #92400E;
+    border-radius: 14px;
+    padding: 8px 14px;
+    font-size: 13px;
+}
+
+.roads-workspace {
+    height: 72vh;
+    min-height: 520px;
+}
+
+.roads-sidebar {
+    width: 400px;
+    min-width: 340px;
+}
+
+.roads-sidebar.admin-card {
+    padding: 16px;
+}
+
+.roads-sidebar .modern-input {
+    padding: 7px 10px;
+}
+
+.roads-sidebar .segmented-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #E9F2F9;
+    padding: 4px;
+    border-radius: 14px;
+    gap: 4px;
+}
+
+.roads-sidebar .segmented-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary, #3D5670);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 8px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.roads-sidebar .segmented-tab.active {
+    background: #FFFFFF;
+    color: var(--brand-blue, #0076BE);
+    box-shadow: 0 2px 8px rgba(0, 58, 99, 0.1);
+}
+
+.roads-sidebar .tab-count {
+    font-size: 11px;
+    background: #D6E6F4;
+    color: var(--text-secondary, #3D5670);
+    padding: 1px 7px;
+    border-radius: 999px;
+}
+
+.road-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    padding-right: 4px;
+    min-height: 120px;
+}
+
+.road-card {
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    background: #FFFFFF;
+    border-radius: 14px;
+    padding: 9px 11px;
+}
+
+.road-card.blocked {
+    background: var(--brand-red-soft, #FEF2F2);
+    border-color: var(--brand-red-border, #FECACA);
+    border-left: 3px solid var(--brand-red, #E01A24);
+}
+
+.road-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary, #0B2540);
+}
+
+.road-meta {
+    font-size: 11px;
+    color: var(--text-muted, #698099);
+}
+
+.map-pick-banner {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: rgba(185, 19, 28, 0.94);
+    color: #FFFFFF;
+    font-size: 12px;
+    box-shadow: 0 8px 22px rgba(185, 19, 28, 0.32);
+    max-width: calc(100% - 24px);
+    pointer-events: none;
+}
+
+.roads-workspace .map-legend {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    z-index: 10;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(218, 229, 240, 0.95);
+    padding: 8px 14px;
+    border-radius: 14px;
+    font-size: 12px;
+    box-shadow: var(--shadow-float, 0 6px 18px rgba(0, 58, 99, 0.14));
+}
+
+.roads-workspace .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+}
+
+.roads-workspace .legend-line {
+    width: 22px;
+    height: 0;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.roads-workspace .legend-line.legend-normal {
+    border-top: 3px solid #64748b;
+}
+
+.roads-workspace .legend-line.legend-blocked {
+    border-top: 3.5px dashed #DC2626;
+    box-shadow: 0 0 0 2px #FEF08A;
+}
+
+@media (max-width: 991.98px) {
+    .roads-workspace {
+        flex-direction: column;
+        height: auto;
+    }
+
+    .roads-sidebar {
+        width: 100%;
+        min-width: 0;
+        max-height: 460px;
+    }
+
+    .roads-workspace .campus-map-wrap {
+        height: 60vh;
+    }
+}

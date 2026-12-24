@@ -1,0 +1,23 @@
+<!-- =========================================================================
+     [NOTE] MapTesting.csproj - Cấu hình dự án Blazor Web App (.NET 8.0)
+     - SDK: Microsoft.NET.Sdk.Web | Nullable + ImplicitUsings: enable.
+     - NuGet: EF Core SqlServer 8.0.34 & EF Core Tools 8.0.34 (quản lý SQL DB
+       cho Buildings/Departments/Rooms, dùng song song fallback CampusDirectory).
+     ========================================================================= -->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.34" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="8.0.34">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

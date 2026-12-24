@@ -1,0 +1,342 @@
+@* ============================================================================
+ * [NOTE] Components/Map/BuildingDetailModal.razor - Modal chi tiết địa điểm / tòa nhà
+ * - Hiển thị khi người dùng bấm vào tòa nhà/cổng/bãi xe trên bản đồ hoặc chọn từ kết quả tìm kiếm.
+ * - Hỗ trợ 3 ngữ cảnh hiển thị:
+ *   1. Điểm nhấn đơn giản (PlaceDetails.Simple: Tượng đài Bác Hồ, Bể bơi): Chỉ hiển thị ảnh + mô tả.
+ *   2. Bãi đỗ xe (ParkingDetail != null): Khối thống kê chỗ trống xe máy / ô tô realtime & ghi chú.
+ *   3. Tòa nhà đầy đủ (BuildingDb): Chips quy mô/đơn vị, nút bật/tắt sơ đồ tầng 2D (<FloorPlan />),
+ *      lưới Khoa/Đơn vị trực thuộc, và bảng phòng theo tầng có highlight phòng đang tìm (table-warning).
+ * - Footer chứa 4 hành động tương tác ngược lên Test.razor qua EventCallback:
+ *   OnNavigateWithGps, OnSetAsStart (A), OnSetAsEnd (B), OnParkNear.
+ * - OnParametersSet(): Tự reset `showPlan = false` mỗi khi mở địa điểm khác.
+ * ============================================================================ *@
+@using MapTesting.Algorithm
+@using MapTesting.Models
+
+@if (Visible && Location is not null)
+{
+    var simple = PlaceDetails.Simple(Location.Id);
+    var displayName = !string.IsNullOrWhiteSpace(BuildingDb?.Name)
+        ? BuildingDb.Name
+        : Location.Name;
+    var displayDesc = !string.IsNullOrWhiteSpace(BuildingDb?.Description)
+        ? BuildingDb.Description
+        : Location.Description;
+    var hasCustomImage = !string.IsNullOrWhiteSpace(BuildingDb?.ImageUrl)
+        && !BuildingDb.ImageUrl.EndsWith("default.jpg", StringComparison.OrdinalIgnoreCase);
+    var displayImage = hasCustomImage
+        ? BuildingDb!.ImageUrl
+        : (simple ? PlaceDetails.Image(Location.Id) : "");
+
+    <div class="modal fade show d-block campus-modal-backdrop"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="place-title"
+         tabindex="-1"
+         @onclick="OnClose">
+        <div class="modal-dialog @(simple ? "modal-lg" : "modal-xl") modal-dialog-centered modal-dialog-scrollable"
+             @onclick:stopPropagation="true">
+            <div class="modal-content campus-modal-content">
+
+                <!-- Header đồng bộ tông màu Học viện -->
+                <header class="detail-heading position-relative w-100 flex-shrink-0">
+                    <div class="detail-heading-text">
+                        <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                            <span class="badge rounded-pill bg-white bg-opacity-25 text-white px-3">@CategoryLabel</span>
+                            @if (!string.IsNullOrEmpty(Location.Code))
+                            {
+                                <span class="badge rounded-pill bg-light text-dark px-3 fw-semibold">@Location.Code</span>
+                            }
+                            @if (BuildingDb?.Floors > 0)
+                            {
+                                <span class="badge rounded-pill bg-white bg-opacity-25 text-white px-3">@BuildingDb.Floors tầng</span>
+                            }
+                        </div>
+                        <h4 class="fw-bold mb-0 text-white" id="place-title">@displayName</h4>
+                    </div>
+
+                    <button type="button"
+                            class="close-place"
+                            aria-label="Đóng"
+                            title="Đóng"
+                            @onclick="OnClose">
+                        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                            <path d="M5 5L19 19M19 5L5 19" />
+                        </svg>
+                    </button>
+                </header>
+
+                <!-- Nội dung chi tiết -->
+                <div class="modal-body p-4" style="scrollbar-gutter: stable both-edges;">
+                    @if (!string.IsNullOrWhiteSpace(displayImage))
+                    {
+                        <a class="photo-link text-center mb-3"
+                           href="@displayImage"
+                           target="_blank"
+                           rel="noopener noreferrer"
+                           title="Xem ảnh gốc trong thẻ mới">
+                            <img class="building-photo d-block mx-auto"
+                                 @key="displayImage"
+                                 src="@displayImage"
+                                 alt="@displayName"
+                                 onerror="this.parentElement.style.display='none'" />
+                            <span class="d-block small text-primary fw-semibold pt-2">Xem ảnh gốc ↗</span>
+                        </a>
+                    }
+
+                    @if (!string.IsNullOrEmpty(displayDesc))
+                    {
+                        <p class="text-secondary mb-3" style="white-space: pre-line;">@displayDesc</p>
+                    }
+
+                    @if (!simple && BuildingDb is not null && (!string.IsNullOrWhiteSpace(BuildingDb.Unit) || BuildingDb.Floors > 0))
+                    {
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            @if (BuildingDb.Floors > 0)
+                            {
+                                <span class="info-chip">🏢 Quy mô: <strong>@BuildingDb.Floors tầng</strong></span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(BuildingDb.Unit))
+                            {
+                                <span class="info-chip">🏛️ Đơn vị quản lý: <strong>@BuildingDb.Unit</strong></span>
+                            }
+                        </div>
+                    }
+
+                    @if (ParkingDetail is not null)
+                    {
+                        <div class="p-3 rounded-4 border mb-4" style="background: #F0FDF4; border-color: #BBF7D0 !important;">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fw-bold text-success">🅿️ Thông tin Bãi đỗ xe thời gian thực</span>
+                                <span class="badge rounded-pill @(ParkingDetail.IsClosed ? "bg-dark" : "bg-success")">
+                                    @(ParkingDetail.IsClosed ? "Tạm đóng" : "Đang hoạt động")
+                                </span>
+                            </div>
+                            <div class="small text-muted mb-2">Đối tượng phục vụ: <strong>@ParkingDetail.AllowedTarget</strong></div>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <div class="p-2 rounded-3 bg-white border">
+                                        <div class="small text-muted">🏍 Chỗ trống Xe máy</div>
+                                        @if (ParkingDetail.SupportsMotorbike)
+                                        {
+                                            <div class="fw-bold @(ParkingDetail.MotorbikeAvailable > 0 ? "text-primary" : "text-danger") fs-6">
+                                                @ParkingDetail.MotorbikeAvailable / @ParkingDetail.MotorbikeCapacity
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <div class="fw-semibold text-secondary small">Không hỗ trợ</div>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="p-2 rounded-3 bg-white border">
+                                        <div class="small text-muted">🚗 Chỗ trống Ô tô</div>
+                                        @if (ParkingDetail.SupportsCar)
+                                        {
+                                            <div class="fw-bold @(ParkingDetail.CarAvailable > 0 ? "text-primary" : "text-danger") fs-6">
+                                                @ParkingDetail.CarAvailable / @ParkingDetail.CarCapacity
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <div class="fw-semibold text-secondary small">Không hỗ trợ</div>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(ParkingDetail.Note))
+                            {
+                                <div class="small text-danger mt-2">Ghi chú: @ParkingDetail.Note</div>
+                            }
+                        </div>
+                    }
+
+                    @if (!simple)
+                    {
+                        @if (IsLoadingDetails)
+                        {
+                            <div class="text-center py-4 text-muted">
+                                <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+                                Đang tải thông tin khoa &amp; phòng...
+                            </div>
+                        }
+                        else if (BuildingDb is not null)
+                        {
+                            <!-- Nút mở sơ đồ tầng 2D trực quan -->
+                            @if (BuildingDb.FeatureId == Location.Id)
+                            {
+                                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                                    <h6 class="fw-bold text-uppercase small text-secondary mb-0">
+                                        Sơ đồ tầng &amp; Phòng học (@BuildingDb.Rooms.Count phòng)
+                                    </h6>
+                                    <button type="button"
+                                            class="btn @(showPlan ? "btn-primary" : "btn-outline-primary") btn-sm rounded-pill px-3 fw-semibold"
+                                            aria-controls="building-floor-plan"
+                                            aria-expanded="@(showPlan ? "true" : "false")"
+                                            @onclick="() => showPlan = !showPlan">
+                                        🗺️ @(showPlan ? "Ẩn sơ đồ 2D" : "Xem sơ đồ tầng 2D")
+                                    </button>
+                                </div>
+
+                                @if (showPlan)
+                                {
+                                    <div id="building-floor-plan" class="mb-4">
+                                        <FloorPlan @key="BuildingDb" Building="BuildingDb" />
+                                    </div>
+                                }
+                            }
+
+                            <!-- Khoa / Đơn vị trực thuộc -->
+                            <div class="mb-4">
+                                <h6 class="fw-bold text-uppercase small text-secondary mb-2">
+                                    Khoa / Đơn vị trực thuộc (@BuildingDb.Departments.Count)
+                                </h6>
+                                @if (BuildingDb.Departments.Count == 0)
+                                {
+                                    <div class="small text-muted fst-italic">Chưa cập nhật khoa/đơn vị cho tòa nhà này.</div>
+                                }
+                                else
+                                {
+                                    <div class="row g-2">
+                                        @foreach (var dept in BuildingDb.Departments)
+                                        {
+                                            <div class="col-md-6">
+                                                <div class="dept-card">
+                                                    <div class="fw-semibold text-primary">@dept.DepartmentName</div>
+                                                    @if (!string.IsNullOrWhiteSpace(dept.OfficeLocation))
+                                                    {
+                                                        <small class="text-muted">Vị trí: @dept.OfficeLocation</small>
+                                                    }
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+
+                            <!-- Bảng danh sách phòng theo tầng (hỗ trợ highlight phòng đang tìm) -->
+                            @if (BuildingDb.Rooms.Count > 0)
+                            {
+                                var floorGroups = BuildingDb.Rooms
+                                    .GroupBy(r => r.FloorNumber)
+                                    .OrderBy(g => g.Key)
+                                    .ToList();
+
+                                var currentFloor = SelectedFloorNumber ?? floorGroups[0].Key;
+                                var roomsInFloor = floorGroups
+                                    .FirstOrDefault(g => g.Key == currentFloor)?
+                                    .OrderBy(r => r.Position > 0 ? r.Position : int.MaxValue)
+                                    .ThenBy(r => r.RoomCode, StringComparer.OrdinalIgnoreCase)
+                                    .ToList() ?? new List<BuildingRoom>();
+
+                                <div>
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        @foreach (var grp in floorGroups)
+                                        {
+                                            var floorNo = grp.Key;
+                                            <button type="button"
+                                                    class="btn btn-sm rounded-pill px-3 @(currentFloor == floorNo ? "btn-floor-active" : "btn-outline-secondary")"
+                                                    @onclick="() => SelectedFloorNumberChanged.InvokeAsync(floorNo)">
+                                                Tầng @floorNo (@grp.Count())
+                                            </button>
+                                        }
+                                    </div>
+
+                                    <div class="table-responsive border rounded-4 overflow-hidden">
+                                        <table class="table table-sm table-hover align-middle mb-0 small">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th class="ps-3" style="width: 115px;">Mã phòng</th>
+                                                    <th>Tên / Chức năng</th>
+                                                    <th style="width: 145px;">Loại phòng</th>
+                                                    <th class="pe-3 text-end" style="width: 90px;">Sức chứa</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach (var room in roomsInFloor)
+                                                {
+                                                    var isHighlighted = !string.IsNullOrWhiteSpace(HighlightedRoomCode)
+                                                        && string.Equals(room.RoomCode, HighlightedRoomCode, StringComparison.OrdinalIgnoreCase);
+                                                    <tr class="@(isHighlighted ? "table-warning" : "")">
+                                                        <td class="ps-3 fw-semibold text-primary">
+                                                            @room.RoomCode
+                                                            @if (isHighlighted)
+                                                            {
+                                                                <span class="badge bg-warning text-dark ms-1" style="font-size: 9.5px;">Đang tìm</span>
+                                                            }
+                                                        </td>
+                                                        <td>@room.RoomName</td>
+                                                        <td><span class="badge rounded-pill bg-light text-dark border">@room.RoomType</span></td>
+                                                        <td class="pe-3 text-end text-muted">
+                                                            @(room.Capacity.HasValue ? $"{room.Capacity} chỗ" : "—")
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        else if (ParkingDetail is null)
+                        {
+                            <div class="alert alert-light border rounded-4 small mb-0 text-muted">
+                                Chưa có thông tin chi tiết khoa/phòng cho công trình này.
+                            </div>
+                        }
+                    }
+                </div>
+
+                <!-- Footer -->
+                <div class="modal-footer bg-light border-0 px-4 py-3 justify-content-between">
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold" @onclick="() => OnNavigateWithGps.InvokeAsync(Location.Id)">
+                            🧭 Dẫn đường GPS tới đây
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm rounded-pill px-3 fw-semibold" @onclick="() => OnSetAsStart.InvokeAsync(Location.Id)">
+                            Đi từ đây (A)
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm rounded-pill px-3 fw-semibold" @onclick="() => OnSetAsEnd.InvokeAsync(Location.Id)">
+                            Đến đây (B)
+                        </button>
+                        <button type="button" class="btn btn-outline-success btn-sm rounded-pill px-3 fw-semibold" @onclick="() => OnParkNear.InvokeAsync(Location.Id)">
+                            @(ParkingDetail is not null ? "🅿️ Tìm bãi đỗ phù hợp" : "🅿️ Đỗ xe gần đây")
+                        </button>
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" @onclick="OnClose">Đóng</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool showPlan;
+    private string? visibleId;
+
+    protected override void OnParametersSet()
+    {
+        var id = Visible ? Location?.Id : null;
+        if (id != visibleId)
+        {
+            showPlan = false;
+            visibleId = id;
+        }
+    }
+
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public LocationItem? Location { get; set; }
+    [Parameter] public string CategoryLabel { get; set; } = "";
+    [Parameter] public BuildingInfo? BuildingDb { get; set; }
+    [Parameter] public ParkingLotState? ParkingDetail { get; set; }
+    [Parameter] public bool IsLoadingDetails { get; set; }
+    [Parameter] public string? HighlightedRoomCode { get; set; }
+    [Parameter] public int? SelectedFloorNumber { get; set; }
+    [Parameter] public EventCallback<int?> SelectedFloorNumberChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnNavigateWithGps { get; set; }
+    [Parameter] public EventCallback<string> OnSetAsStart { get; set; }
+    [Parameter] public EventCallback<string> OnSetAsEnd { get; set; }
+    [Parameter] public EventCallback<string> OnParkNear { get; set; }
+}

@@ -1,0 +1,129 @@
+@* ============================================================================
+ * [NOTE] Components/Map/FloorPlan.razor - Component sơ đồ tầng 2D trực quan (Tái sử dụng)
+ * - Hoạt động ở 2 chế độ:
+ *   1. Chế độ Xem (Read-only trong BuildingDetailModal): Click phòng hiện thanh `.info` bên dưới.
+ *   2. Chế độ Sửa (Editing trong BuildingAdminTab khi truyền `RoomEditor` RenderFragment):
+ *      Click phòng gọi `OnPick` và render form sửa phòng ngay bên dưới tầng tương ứng.
+ * - Phân loại hình khối + icon SVG + màu sắc theo `Kind(room)` (leader/lab/office/home/classroom).
+ * - Sắp xếp phòng theo `Position > 0` trước, sau đó sắp xếp tự nhiên theo `SortKey(RoomCode)`
+ *   (đệm số 12 chữ số để "102" đứng trước "1010").
+ * ============================================================================ *@
+@using MapTesting.Models
+@using System.Text.RegularExpressions
+<section class="plan" aria-label="Sơ đồ phòng theo tầng">
+    <div class="toolbar">
+        <div><h5>Sơ đồ tầng 2D</h5><small>Sơ đồ bố trí phòng · Không theo tỷ lệ thực tế</small></div>
+        @if(Building.Rooms.Count>0 && Building.Rooms.Select(r=>r.RoomType).Distinct().Count()==1)
+        {
+            <span class="badge rounded-pill bg-primary px-3 py-2">@Building.Rooms[0].RoomType</span>
+        }
+    </div>
+    @if(Building.Rooms.Count==0)
+    {
+        <p class="text-muted my-2">Chưa có dữ liệu phòng cho tòa nhà này.</p>
+    }
+    @if(floors.Length>0)
+    {
+    <nav aria-label="Chọn tầng">
+        <button aria-pressed="@(current==null?"true":"false")" @onclick="()=>Filter(null)">Tất cả tầng</button>
+        @foreach (var n in floors)
+        {
+            <button aria-pressed="@(current==n?"true":"false")" @onclick="()=>Filter(n)">Tầng @n</button>
+        }
+    </nav>
+    }
+    @foreach (var n in floors.Where(n=>current==null||current==n))
+    {
+        var rooms = source.Where(r=>r.FloorNumber==n).OrderBy(r=>r.Position>0?r.Position:int.MaxValue).ThenBy(r=>SortKey(r.RoomCode),StringComparer.OrdinalIgnoreCase).ToList();
+        <article @key="n">
+            <header>Tầng @n <small>@rooms.Count phòng</small></header>
+            @if(rooms.Count==0){<small>Chưa nhập phòng cho tầng này.</small>}
+            else
+            {
+                <div class="scroll">
+                    <div class="block">
+                        <div class="strip">
+                            @foreach (var r in rooms)
+                            {
+                                var kind=Kind(r);
+                                <button class="cell @kind" aria-pressed="@(chosen==r?"true":"false")" @onclick="()=>Pick(r)">
+                                    <svg viewBox="0 0 48 26" width="45" height="25" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
+                                        @if(kind=="home"){
+                                            <path d="M4 4v20m40 0V12H4m0 8h40M9 12V7h11v5m3 0V7h16v5"/>
+                                        }else if(kind=="lab"){
+                                            <path d="M16 2h16m-12 0v8L10 23h28L28 10V2M16 16h16"/><circle cx="24" cy="19" r="1"/>
+                                        }else if(kind is "office" or "leader"){
+                                            <rect x="13" y="2" width="22" height="14" rx="2"/><path d="M24 16v5m-6 0h12M5 24h38M8 24v2m32-2v2"/>
+                                        }else{
+                                            <path d="M5 3h38v15H5zM24 18v6m-9 0h18M11 9h16m-16 4h10"/>
+                                        }
+                                    </svg>
+                                    <strong>@r.RoomCode</strong>
+                                    <span>@r.RoomName</span>
+                                    @if(!string.IsNullOrWhiteSpace(r.RoomType)&&r.RoomType!=r.RoomName){<small>@r.RoomType</small>}
+                                    <i aria-hidden="true"></i>
+                                </button>
+                            }
+                        </div>
+                        <div class="hall">Hành lang</div>
+                    </div>
+                </div>
+            }
+            @if(Editing && ActiveRoom is {} edit && edit.FloorNumber==n && RoomEditor!=null)
+            {
+                @RoomEditor(edit)
+            }
+            @if(!Editing && chosen is {} selected && selected.FloorNumber==n)
+            {
+                <div class="info" role="status">
+                    <b>Phòng @selected.RoomCode · @selected.RoomName</b>
+                    <span>@selected.RoomType · Tầng @n · @(selected.Capacity is int c ? $"{c} chỗ" : "Chưa nhập sức chứa")</span>
+                    <button aria-label="Đóng thông tin phòng" @onclick="()=>chosen=null">×</button>
+                </div>
+            }
+        </article>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BuildingInfo Building {get;set;}=default!;
+    [Parameter] public RenderFragment<BuildingRoom>? RoomEditor { get;set; }
+    [Parameter] public BuildingRoom? ActiveRoom { get;set; }
+    [Parameter] public EventCallback<BuildingRoom> OnPick { get;set; }
+    bool Editing=>RoomEditor!=null;
+    async Task Pick(BuildingRoom room){chosen=room;if(Editing)await OnPick.InvokeAsync(room);}
+
+    int? current;
+    BuildingRoom? chosen;
+    List<BuildingRoom> source=[];
+    int[] floors=[];
+    protected override void OnInitialized(){Load();}
+    BuildingRoom? prior;
+    protected override void OnParametersSet(){
+        if(!Editing)return;
+        var keep=current;
+        Load();
+        current=keep.HasValue && floors.Contains(keep.Value)?keep:null;
+        chosen=ActiveRoom;
+        if(ActiveRoom!=prior && ActiveRoom!=null)current=ActiveRoom.FloorNumber;
+        if(ActiveRoom!=null && current.HasValue && current!=ActiveRoom.FloorNumber && priorFloor!=ActiveRoom.FloorNumber)current=ActiveRoom.FloorNumber;
+        prior=ActiveRoom;priorFloor=ActiveRoom?.FloorNumber;
+    }
+    int? priorFloor;
+    void Filter(int? floor){current=floor;chosen=null;}
+
+    void Load(){
+        source=Building.Rooms;
+        floors=source.Select(r=>r.FloorNumber).Concat(Enumerable.Range(1,Math.Clamp(Building.Floors,0,100))).Distinct().Order().ToArray();
+        Filter(null);
+    }
+    static string SortKey(string code)=>Regex.Replace(code,@"[0-9]+",m=>m.Value.PadLeft(12,'0'));
+    string Kind(BuildingRoom r){
+        var s=Lecturer.Fold(r.RoomType);
+        if(s.Contains("lanh dao"))return "leader";
+        if(s.Contains("thuc hanh")||s.Contains("lab")||s.Contains("thi nghiem"))return "lab";
+        if(s.Contains("bo mon")||s.Contains("van phong")||s.Contains("lam viec"))return "office";
+        if(s.Contains("phong o")||s.Contains("ky tuc")||s.Contains("noi tru"))return "home";
+        return "classroom";
+    }
+}

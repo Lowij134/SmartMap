@@ -1,0 +1,257 @@
+/* ============================================================================
+ * [NOTE] Components/Map/FloorPlan.razor.css - CSS Isolation cho Sơ đồ tầng 2D
+ * - Vẽ kiến trúc mặt bằng bằng CSS thuần: khối tòa nhà viền đậm, các ô phòng `.cell`,
+ *   cửa sổ ở cạnh trên (`:before`), cánh cửa mở 1/4 vòng tròn hướng hành lang (`i` + `i:after`),
+ *   dải `.hall` hành lang có vạch đứt 2 bên.
+ * - Mã màu theo loại phòng: classroom (vàng), home (xanh lá), lab (xanh dương),
+ *   office (tím), leader (đỏ nhạt).
+ * ============================================================================ */
+.plan {
+    color: var(--brand-blue-deep, #003A63);
+    background: var(--surface-subtle, #F7FAFD);
+    border: 1px solid var(--border-subtle, #DAE5F0);
+    border-radius: 16px;
+    padding: 14px 16px;
+    margin: 0 0 12px;
+    font-size: 13.5px;
+}
+
+.toolbar,
+header,
+.info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.toolbar {
+    justify-content: space-between;
+}
+
+h5,
+header {
+    font-weight: 700;
+    margin: 0;
+    color: var(--brand-blue-deep, #003A63);
+}
+
+small {
+    color: var(--text-muted, #698099);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+button {
+    color: var(--text-secondary, #3D5670);
+    background: #FFFFFF;
+    border: 1px solid var(--border-strong, #C4D5E6);
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 12.5px;
+    padding: 5px 14px;
+    transition: all 0.16s ease;
+    cursor: pointer;
+}
+
+button:focus-visible {
+    outline: 3px solid rgba(0, 118, 190, 0.35);
+    outline-offset: -2px;
+}
+
+nav {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    margin: 12px 0;
+    padding-bottom: 2px;
+}
+
+nav button {
+    white-space: nowrap;
+}
+
+nav button:hover {
+    background: var(--brand-blue-soft, #EBF5FC);
+    border-color: var(--brand-blue-border, #B3D9F2);
+    color: var(--brand-blue, #0076BE);
+}
+
+nav button[aria-pressed="true"] {
+    background: var(--brand-blue, #0076BE);
+    border-color: var(--brand-blue, #0076BE);
+    color: #FFFFFF;
+    box-shadow: 0 2px 6px rgba(0, 118, 190, 0.22);
+}
+
+article {
+    margin-top: 14px;
+}
+
+header {
+    margin-bottom: 8px;
+    font-size: 14px;
+}
+
+.scroll {
+    overflow-x: auto;
+    border-radius: 12px;
+}
+
+.block {
+    min-width: 100%;
+    width: max-content;
+    border: 2.5px solid #2D4A63;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #F4F7FA;
+}
+
+.strip {
+    display: flex;
+}
+
+.cell {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    flex: 1 0 138px;
+    width: 138px;
+    gap: 3px;
+    padding: 13px 6px 22px;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 2.5px solid #2D4A63;
+    background: #FEF3C7;
+    color: #78350F;
+    overflow-wrap: anywhere;
+}
+
+.cell + .cell {
+    border-left: 2.5px solid #2D4A63;
+}
+
+.home {
+    background: #DCFCE7;
+    color: #166534;
+}
+
+.lab {
+    background: #E0F2FE;
+    color: #075985;
+}
+
+.office {
+    background: #EDE9FE;
+    color: #5B21B6;
+}
+
+.leader {
+    background: #FEE2E2;
+    color: #991B1B;
+}
+
+.cell strong {
+    font-size: 16px;
+    line-height: 1.2;
+}
+
+.cell small {
+    color: inherit;
+    font-size: 11px;
+    opacity: 0.85;
+}
+
+.cell:before {
+    content: "";
+    position: absolute;
+    top: -2.5px;
+    left: 30%;
+    width: 40%;
+    border-block: 1px solid #44637A;
+    height: 5px;
+    background: #FAFFFF;
+}
+
+.cell i {
+    position: absolute;
+    bottom: -2.5px;
+    right: 12px;
+    border-top: 1px solid #708592;
+    border-left: 2px solid #2D4A63;
+    border-radius: 0 100% 0 0;
+    width: 17px;
+    height: 17px;
+}
+
+.cell i:after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: #F4F7FA;
+    width: 17px;
+}
+
+.cell:hover,
+.cell[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 3px var(--brand-blue, #0076BE);
+    filter: saturate(1.2);
+}
+
+.hall {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 18px;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: var(--text-muted, #698099);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.hall:before,
+.hall:after {
+    content: "";
+    flex: 1;
+    border-top: 1px dashed #B6C7D6;
+}
+
+.info {
+    background: var(--brand-blue-soft, #EBF5FC);
+    border: 1px solid var(--brand-blue-border, #B3D9F2);
+    margin-top: 8px;
+    padding: 10px 40px 10px 14px;
+    border-radius: 12px;
+    position: relative;
+    font-size: 13px;
+    color: var(--brand-blue-deep, #003A63);
+}
+
+.info button {
+    position: absolute;
+    right: 6px;
+    border: none;
+    background: transparent;
+    font-size: 18px;
+    padding: 2px 8px;
+    color: var(--text-secondary, #3D5670);
+}
+
+.info button:hover {
+    color: var(--brand-red, #E01A24);
+}
+
+@media (max-width: 600px) {
+    .cell {
+        width: 121px;
+        flex-basis: 121px;
+    }
+
+    .toolbar h5 {
+        font-size: 15px;
+    }
+}
