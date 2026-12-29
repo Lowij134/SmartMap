@@ -1,15 +1,17 @@
 ﻿/* ============================================================================
  * [NOTE] Services/RoadTtlLeaseService.cs - Quản lý thời hạn (TTL) chặn đường & lưu ý cao điểm
- * - Lưu 2 file bền vững trong thư mục App_Data/:
- *   1. road-ttl-leases.json  : Thời hạn hiệu lực (Indefinite, 30p, 2h, EndOfDay) cho từng đoạn đường chặn.
- *   2. rush-hour-notice.json : Thông báo giờ cao điểm toàn khuôn viên (mặc định hết hạn sau 90 phút).
- * - Cung cấp PurgeExpired() (được Test.razor gọi để tự động gỡ đoạn đường hết hạn),
- *   SyncActiveRoads() (đồng bộ sau khi Admin lưu) và FormatMetaLine() (hiển thị đếm ngược).
- * - LƯU Ý: RushHourSuggestionBanner đã gọi SetRushHourNotice(), nhưng Test.razor hiện
- *   chưa render banner đọc từ GetActiveRushHourNotice() lên màn hình người dùng.
+ * - Lưu bền vững trong SQLite (bảng RoadTtlLeases & RushHourNotices; lần đầu tự import
+ *   từ App_Data/road-ttl-leases.json và App_Data/rush-hour-notice.json nếu có):
+ *   1. RoadTtlLeases   : Thời hạn hiệu lực (Indefinite, 30p, 2h, EndOfDay) cho từng đoạn đường chặn.
+ *   2. RushHourNotices : Thông báo giờ cao điểm toàn khuôn viên (mặc định hết hạn sau 90 phút).
+ * - Cung cấp PurgeExpired() (được RoadScheduleMonitorService & Test.razor gọi để tự động gỡ
+ *   đoạn đường hết hạn), SyncActiveRoads() (đồng bộ sau khi Admin lưu) và FormatMetaLine().
  * ============================================================================ */
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using MapTesting.Data;
+using MapTesting.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace MapTesting.Services;
 
@@ -45,6 +47,8 @@ public sealed class RushHourNoticeState
 
 public sealed class RoadTtlLeaseService
 {
+    private const string RoadTtlMigratedKey = "RoadTtlMigrated";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -54,32 +58,33 @@ public sealed class RoadTtlLeaseService
 
     private readonly Dictionary<string, RoadTtlLease> _leases = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
-    private readonly string _filePath;
-    private readonly string _rushNoticePath;
+    private readonly IDbContextFactory<CampusDbContext> _dbFactory;
+    private readonly string _legacyFilePath;
+    private readonly string _legacyRushNoticePath;
     private RushHourNoticeState? _activeRushHourNotice;
+    private bool _loaded;
 
     public event Action? OnChanged;
     public event Action<IReadOnlyList<RoadTtlLease>>? OnExpired;
 
-    public RoadTtlLeaseService(IWebHostEnvironment env)
+    public RoadTtlLeaseService(IWebHostEnvironment env, IDbContextFactory<CampusDbContext> dbFactory)
     {
+        _dbFactory = dbFactory;
         var dataDir = Path.Combine(env.ContentRootPath, "App_Data");
-        Directory.CreateDirectory(dataDir);
-        _filePath = Path.Combine(dataDir, "road-ttl-leases.json");
-        _rushNoticePath = Path.Combine(dataDir, "rush-hour-notice.json");
-        LoadFromDiskSafe();
-        LoadRushNoticeSafe();
+        _legacyFilePath = Path.Combine(dataDir, "road-ttl-leases.json");
+        _legacyRushNoticePath = Path.Combine(dataDir, "rush-hour-notice.json");
     }
 
     public RushHourNoticeState? GetActiveRushHourNotice()
     {
         lock (_lock)
         {
+            EnsureLoadedLocked();
             if (_activeRushHourNotice is null) return null;
             if (_activeRushHourNotice.IsExpired(DateTimeOffset.Now))
             {
                 _activeRushHourNotice = null;
-                SaveRushNoticeSafe();
+                SaveRushNoticeSafeLocked();
                 return null;
             }
             return _activeRushHourNotice;
@@ -92,6 +97,7 @@ public sealed class RoadTtlLeaseService
         var now = DateTimeOffset.Now;
         lock (_lock)
         {
+            EnsureLoadedLocked();
             _activeRushHourNotice = new RushHourNoticeState
             {
                 WindowLabel = string.IsNullOrWhiteSpace(windowLabel) ? "Giờ cao điểm" : windowLabel.Trim(),
@@ -99,7 +105,7 @@ public sealed class RoadTtlLeaseService
                 ActivatedAt = now,
                 ExpiresAt = durationMinutes > 0 ? now.AddMinutes(durationMinutes) : null
             };
-            SaveRushNoticeSafe();
+            SaveRushNoticeSafeLocked();
         }
         OnChanged?.Invoke();
     }
@@ -109,10 +115,11 @@ public sealed class RoadTtlLeaseService
         var changed = false;
         lock (_lock)
         {
+            EnsureLoadedLocked();
             if (_activeRushHourNotice is not null)
             {
                 _activeRushHourNotice = null;
-                SaveRushNoticeSafe();
+                SaveRushNoticeSafeLocked();
                 changed = true;
             }
         }
@@ -125,6 +132,7 @@ public sealed class RoadTtlLeaseService
         {
             lock (_lock)
             {
+                EnsureLoadedLocked();
                 return _leases.Values
                     .OrderByDescending(x => x.UpdatedAt)
                     .ToList();
@@ -136,6 +144,7 @@ public sealed class RoadTtlLeaseService
     {
         lock (_lock)
         {
+            EnsureLoadedLocked();
             return _leases.TryGetValue(roadId, out var lease) ? lease : null;
         }
     }
@@ -163,6 +172,7 @@ public sealed class RoadTtlLeaseService
 
         lock (_lock)
         {
+            EnsureLoadedLocked();
             _leases[roadId] = new RoadTtlLease(
                 roadId,
                 string.IsNullOrWhiteSpace(roadName) ? roadId : roadName.Trim(),
@@ -171,7 +181,7 @@ public sealed class RoadTtlLeaseService
                 now,
                 expiresAt,
                 preset);
-            SaveToDiskSafe();
+            SaveLeasesSafeLocked();
         }
 
         OnChanged?.Invoke();
@@ -182,8 +192,9 @@ public sealed class RoadTtlLeaseService
         var removed = false;
         lock (_lock)
         {
+            EnsureLoadedLocked();
             removed = _leases.Remove(roadId);
-            if (removed) SaveToDiskSafe();
+            if (removed) SaveLeasesSafeLocked();
         }
 
         if (removed)
@@ -197,12 +208,13 @@ public sealed class RoadTtlLeaseService
 
         lock (_lock)
         {
+            EnsureLoadedLocked();
             var toRemove = _leases.Keys.Where(id => !set.Contains(id)).ToList();
             foreach (var id in toRemove)
             {
                 changed |= _leases.Remove(id);
             }
-            if (changed) SaveToDiskSafe();
+            if (changed) SaveLeasesSafeLocked();
         }
 
         if (changed)
@@ -216,12 +228,13 @@ public sealed class RoadTtlLeaseService
 
         lock (_lock)
         {
+            EnsureLoadedLocked();
             foreach (var pair in _leases.Where(p => p.Value.IsExpired(now)).ToList())
             {
                 expired.Add(pair.Value);
                 _leases.Remove(pair.Key);
             }
-            if (expired.Count > 0) SaveToDiskSafe();
+            if (expired.Count > 0) SaveLeasesSafeLocked();
         }
 
         if (expired.Count > 0)
@@ -233,75 +246,157 @@ public sealed class RoadTtlLeaseService
         return expired;
     }
 
-    private void LoadFromDiskSafe()
+    private void EnsureLoadedLocked()
     {
+        if (_loaded) return;
+        _loaded = true;
+
         try
         {
-            if (!File.Exists(_filePath)) return;
-            var json = File.ReadAllText(_filePath);
-            var list = JsonSerializer.Deserialize<List<RoadTtlLease>>(json, JsonOptions);
-            if (list is null) return;
-
+            using var db = _dbFactory.CreateDbContext();
             var now = DateTimeOffset.Now;
-            var expiredAny = false;
-            lock (_lock)
+            var isMigrated = db.AppMetadata.AsNoTracking().Any(m => m.Key == RoadTtlMigratedKey);
+            var dbLeases = db.RoadTtlLeases.AsNoTracking().ToList();
+            var dbNotice = db.RushHourNotices.AsNoTracking().FirstOrDefault(n => n.Id == 1);
+
+            if (!isMigrated && dbLeases.Count == 0 && dbNotice is null)
             {
                 _leases.Clear();
-                foreach (var item in list)
+                if (File.Exists(_legacyFilePath))
                 {
-                    if (string.IsNullOrWhiteSpace(item.RoadId)) continue;
-                    if (item.IsExpired(now))
+                    var list = JsonSerializer.Deserialize<List<RoadTtlLease>>(
+                        File.ReadAllText(_legacyFilePath), JsonOptions);
+                    if (list is not null)
                     {
-                        expiredAny = true;
-                        continue;
+                        foreach (var item in list)
+                        {
+                            if (string.IsNullOrWhiteSpace(item.RoadId) || item.IsExpired(now)) continue;
+                            _leases[item.RoadId] = item;
+                        }
                     }
-                    _leases[item.RoadId] = item;
                 }
-                if (expiredAny) SaveToDiskSafe();
-            }
-        }
-        catch { }
-    }
 
-    private void SaveToDiskSafe()
-    {
-        try
-        {
-            var tmp = _filePath + ".tmp";
-            var list = _leases.Values.OrderByDescending(x => x.UpdatedAt).ToList();
-            File.WriteAllText(tmp, JsonSerializer.Serialize(list, JsonOptions));
-            File.Move(tmp, _filePath, overwrite: true);
-        }
-        catch { }
-    }
+                if (File.Exists(_legacyRushNoticePath))
+                {
+                    var notice = JsonSerializer.Deserialize<RushHourNoticeState>(
+                        File.ReadAllText(_legacyRushNoticePath), JsonOptions);
+                    _activeRushHourNotice = notice is not null && !notice.IsExpired(now) ? notice : null;
+                }
 
-    private void LoadRushNoticeSafe()
-    {
-        try
-        {
-            if (!File.Exists(_rushNoticePath)) return;
-            var json = File.ReadAllText(_rushNoticePath);
-            var notice = JsonSerializer.Deserialize<RushHourNoticeState>(json, JsonOptions);
-            lock (_lock)
-            {
-                _activeRushHourNotice = notice is not null && !notice.IsExpired(DateTimeOffset.Now) ? notice : null;
-            }
-        }
-        catch { }
-    }
-
-    private void SaveRushNoticeSafe()
-    {
-        try
-        {
-            if (_activeRushHourNotice is null)
-            {
-                if (File.Exists(_rushNoticePath)) File.Delete(_rushNoticePath);
+                SaveLeasesSafeLocked();
+                SaveRushNoticeSafeLocked();
+                MarkMigratedSafeLocked();
                 return;
             }
-            var tmp = _rushNoticePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_activeRushHourNotice, JsonOptions));
-            File.Move(tmp, _rushNoticePath, overwrite: true);
+
+            _leases.Clear();
+            var expiredAny = false;
+            foreach (var row in dbLeases)
+            {
+                var lease = new RoadTtlLease(
+                    row.RoadId,
+                    row.RoadName,
+                    row.StatusLabel,
+                    row.Reason,
+                    row.UpdatedAt,
+                    row.ExpiresAt,
+                    row.Preset);
+                if (lease.IsExpired(now))
+                {
+                    expiredAny = true;
+                    continue;
+                }
+                _leases[lease.RoadId] = lease;
+            }
+
+            if (dbNotice is not null)
+            {
+                var state = new RushHourNoticeState
+                {
+                    WindowLabel = dbNotice.WindowLabel,
+                    Notice = dbNotice.Notice,
+                    ActivatedAt = dbNotice.ActivatedAt,
+                    ExpiresAt = dbNotice.ExpiresAt
+                };
+                if (state.IsExpired(now))
+                {
+                    _activeRushHourNotice = null;
+                    SaveRushNoticeSafeLocked();
+                }
+                else
+                {
+                    _activeRushHourNotice = state;
+                }
+            }
+
+            if (expiredAny) SaveLeasesSafeLocked();
+            if (!isMigrated) MarkMigratedSafeLocked();
+        }
+        catch { }
+    }
+
+    private void SaveLeasesSafeLocked()
+    {
+        try
+        {
+            using var db = _dbFactory.CreateDbContext();
+            using var tx = db.Database.BeginTransaction();
+
+            db.RoadTtlLeases.ExecuteDelete();
+            db.RoadTtlLeases.AddRange(_leases.Values.Select(l => new RoadTtlLeaseEntity
+            {
+                RoadId = l.RoadId,
+                RoadName = l.RoadName,
+                StatusLabel = l.StatusLabel,
+                Reason = l.Reason,
+                UpdatedAt = l.UpdatedAt,
+                ExpiresAt = l.ExpiresAt,
+                Preset = l.Preset
+            }));
+
+            db.SaveChanges();
+            tx.Commit();
+        }
+        catch { }
+    }
+
+    private void SaveRushNoticeSafeLocked()
+    {
+        try
+        {
+            using var db = _dbFactory.CreateDbContext();
+            using var tx = db.Database.BeginTransaction();
+
+            db.RushHourNotices.ExecuteDelete();
+            if (_activeRushHourNotice is not null)
+            {
+                db.RushHourNotices.Add(new RushHourNoticeEntity
+                {
+                    Id = 1,
+                    WindowLabel = _activeRushHourNotice.WindowLabel,
+                    Notice = _activeRushHourNotice.Notice,
+                    ActivatedAt = _activeRushHourNotice.ActivatedAt,
+                    ExpiresAt = _activeRushHourNotice.ExpiresAt
+                });
+            }
+
+            db.SaveChanges();
+            tx.Commit();
+        }
+        catch { }
+    }
+
+    private void MarkMigratedSafeLocked()
+    {
+        try
+        {
+            using var db = _dbFactory.CreateDbContext();
+            var meta = db.AppMetadata.Find(RoadTtlMigratedKey);
+            if (meta is null)
+                db.AppMetadata.Add(new AppMetadataEntity { Key = RoadTtlMigratedKey, Value = "true", UpdatedAt = DateTimeOffset.Now });
+            else
+                meta.UpdatedAt = DateTimeOffset.Now;
+            db.SaveChanges();
         }
         catch { }
     }

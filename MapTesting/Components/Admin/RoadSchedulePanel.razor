@@ -1,0 +1,731 @@
+@* ============================================================================
+ * [NOTE] Components/Admin/RoadSchedulePanel.razor - Panel quản lý lịch hẹn giờ chặn đường
+ * - Hỗ trợ 2 chế độ:
+ *   1. Danh sách lịch hẹn: Mẫu nhanh (Chào cờ sáng T2, Chặn buổi sáng), bộ mô phỏng thử theo
+ *      ngày/giờ để kiểm tra trước trên bản đồ, danh sách lịch với trạng thái realtime (Đang chặn /
+ *      Chờ kích hoạt / Đã tắt / Đã qua), nút bật/tắt, xem trên bản đồ, sửa và xóa.
+ *   2. Biểu mẫu Tạo / Sửa lịch hẹn: Chọn kiểu lặp (Hàng ngày / Hàng tuần theo T2–CN / Một lần),
+ *      chọn khung giờ (có preset nhanh), chọn loại trạng thái & lý do, chọn tuyến đường trực tiếp
+ *      trên bản đồ hoặc theo tên tuyến (chọn cả nhóm đoạn đường cùng tên chỉ với 1 chạm).
+ * ============================================================================ *@
+@using MapTesting.Algorithm
+@using MapTesting.Models
+
+@if (EditingSchedule is not null)
+{
+    <!-- ==================== BIỂU MẪU TẠO / SỬA LỊCH HẸN ==================== -->
+    <div class="schedule-editor custom-scroll flex-grow-1">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <div class="fw-bold schedule-editor-title">
+                @(IsEditingExisting ? "✏️ Chỉnh sửa lịch hẹn" : "⏰ Tạo lịch hẹn chặn đường")
+            </div>
+            <button type="button" class="btn btn-light border btn-xs rounded-pill px-2" @onclick="OnCancelEdit">
+                ← Quay lại
+            </button>
+        </div>
+
+        @if (!string.IsNullOrEmpty(ValidationError))
+        {
+            <div class="alert alert-danger rounded-3 py-1.5 px-2 small mb-2 border-0">
+                @ValidationError
+            </div>
+        }
+
+        <div class="schedule-field mb-2">
+            <label class="schedule-label">Tên lịch hẹn <span class="text-danger">*</span></label>
+            <input class="form-control modern-input"
+                   placeholder="VD: Chào cờ sáng Thứ Hai, Chặn giờ vào ca sáng..."
+                   @bind="EditingSchedule.Name"
+                   @bind:event="oninput" />
+        </div>
+
+        <div class="schedule-field mb-2">
+            <label class="schedule-label">Tần suất lặp lại</label>
+            <div class="recurrence-pills" role="group" aria-label="Tần suất lặp lại">
+                <button type="button"
+                        class="recurrence-pill @(EditingSchedule.Recurrence == RoadScheduleRecurrence.Daily ? "active" : "")"
+                        @onclick="() => SetRecurrence(RoadScheduleRecurrence.Daily)">
+                    Hàng ngày
+                </button>
+                <button type="button"
+                        class="recurrence-pill @(EditingSchedule.Recurrence == RoadScheduleRecurrence.Weekly ? "active" : "")"
+                        @onclick="() => SetRecurrence(RoadScheduleRecurrence.Weekly)">
+                    Hàng tuần
+                </button>
+                <button type="button"
+                        class="recurrence-pill @(EditingSchedule.Recurrence == RoadScheduleRecurrence.Once ? "active" : "")"
+                        @onclick="() => SetRecurrence(RoadScheduleRecurrence.Once)">
+                    Một lần
+                </button>
+            </div>
+        </div>
+
+        @if (EditingSchedule.Recurrence == RoadScheduleRecurrence.Weekly)
+        {
+            <div class="schedule-field mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="schedule-label mb-0">Chọn các thứ trong tuần</label>
+                    <div class="d-flex gap-1">
+                        <button type="button" class="btn btn-link btn-xs p-0 text-decoration-none" @onclick="SelectMondayOnly">Chỉ T2</button>
+                        <span class="text-muted">·</span>
+                        <button type="button" class="btn btn-link btn-xs p-0 text-decoration-none" @onclick="SelectWeekdays">T2–T6</button>
+                        <span class="text-muted">·</span>
+                        <button type="button" class="btn btn-link btn-xs p-0 text-decoration-none" @onclick="SelectAllDays">Cả tuần</button>
+                    </div>
+                </div>
+                <div class="weekday-grid">
+                    @foreach (var day in OrderedWeekDays)
+                    {
+                        var selected = EditingSchedule.DaysOfWeek.Contains(day);
+                        <button type="button"
+                                class="weekday-btn @(selected ? "active" : "")"
+                                @onclick="() => ToggleDayOfWeek(day)">
+                            @RoadBlockSchedule.GetDayShortName(day)
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+        else if (EditingSchedule.Recurrence == RoadScheduleRecurrence.Once)
+        {
+            <div class="schedule-field mb-2">
+                <label class="schedule-label">Ngày áp dụng</label>
+                <input type="date"
+                       class="form-control modern-input"
+                       value="@(EditingSchedule.SpecificDate?.ToString("yyyy-MM-dd") ?? DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd"))"
+                       @onchange="OnSpecificDateChanged" />
+            </div>
+        }
+
+        <div class="schedule-field mb-2">
+            <label class="schedule-label">Khung giờ tự động chặn</label>
+            <div class="row g-2">
+                <div class="col-6">
+                    <div class="time-input-label">Từ giờ</div>
+                    <input type="time"
+                           class="form-control modern-input"
+                           value="@EditingSchedule.StartTime.ToString("HH:mm")"
+                           @onchange="OnStartTimeChanged" />
+                </div>
+                <div class="col-6">
+                    <div class="time-input-label">Đến giờ</div>
+                    <input type="time"
+                           class="form-control modern-input"
+                           value="@EditingSchedule.EndTime.ToString("HH:mm")"
+                           @onchange="OnEndTimeChanged" />
+                </div>
+            </div>
+            @if (EditingSchedule.IsOvernight)
+            {
+                <div class="small text-primary mt-1">
+                    🌙 Khung giờ qua đêm: kết thúc lúc @EditingSchedule.EndTime.ToString("HH:mm") ngày hôm sau.
+                </div>
+            }
+            <div class="d-flex flex-wrap gap-1 mt-1.5">
+                @foreach (var tp in TimePresets)
+                {
+                    var isMatch = EditingSchedule.StartTime == tp.Start && EditingSchedule.EndTime == tp.End;
+                    <button type="button"
+                            class="btn btn-xs rounded-pill @(isMatch ? "btn-primary fw-semibold" : "btn-light border")"
+                            @onclick="() => ApplyTimePreset(tp.Start, tp.End)">
+                        @tp.Label
+                    </button>
+                }
+            </div>
+        </div>
+
+        <div class="schedule-field mb-2">
+            <label class="schedule-label">Trạng thái &amp; lý do hiển thị</label>
+            <select class="form-select modern-input mb-1.5"
+                    @bind="EditingSchedule.StatusType"
+                    @bind:after="NotifyEditChangedAsync">
+                <option value="closed">⛔ Tạm cấm đường</option>
+                <option value="maintenance">🚧 Đang sửa chữa / bảo trì</option>
+                <option value="damaged">⚠️ Đường hạn chế / sự cố</option>
+            </select>
+            <input class="form-control modern-input"
+                   placeholder="VD: Chào cờ sáng Thứ Hai tại sân điều lệnh..."
+                   @bind="EditingSchedule.Reason"
+                   @bind:event="onchange"
+                   @bind:after="NotifyEditChangedAsync" />
+            <div class="d-flex flex-wrap gap-1 mt-1.5">
+                @foreach (var rp in ReasonPresets)
+                {
+                    var active = string.Equals(EditingSchedule.Reason, rp.Reason, StringComparison.Ordinal);
+                    <button type="button"
+                            class="btn btn-xs rounded-pill @(active ? "btn-primary fw-semibold" : "btn-light border")"
+                            @onclick="() => ApplyReasonPresetAsync(rp)">
+                        @rp.Icon @rp.Label
+                    </button>
+                }
+            </div>
+        </div>
+
+        <div class="schedule-field mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="schedule-label mb-0">
+                    Tuyến đường áp dụng
+                    <span class="badge rounded-pill bg-primary ms-1">@EditingSchedule.RoadIds.Count</span>
+                </label>
+                @if (EditingSchedule.RoadIds.Count > 0)
+                {
+                    <button type="button"
+                            class="btn btn-link btn-xs p-0 text-decoration-none text-danger"
+                            @onclick="ClearSelectedRoadsAsync">
+                        Bỏ chọn tất cả
+                    </button>
+                }
+            </div>
+
+            <div class="pick-hint-box mb-1.5">
+                🗺️ Bấm trực tiếp lên đoạn đường trên bản đồ để thêm/bỏ, hoặc chọn nhanh theo tên đường bên dưới.
+            </div>
+
+            @if (EditingSchedule.RoadIds.Count > 0)
+            {
+                <div class="selected-roads-wrap mb-2">
+                    @foreach (var roadId in EditingSchedule.RoadIds)
+                    {
+                        var edge = GraphEdges.FirstOrDefault(e => string.Equals(e.Id, roadId, StringComparison.OrdinalIgnoreCase));
+                        <span class="selected-road-chip">
+                            <button type="button"
+                                    class="chip-fly-btn"
+                                    title="Xem đoạn @roadId trên bản đồ"
+                                    @onclick="() => OnFlyToRoad.InvokeAsync(roadId)">
+                                @(edge?.Name ?? roadId) <span class="chip-id">(@roadId)</span>
+                            </button>
+                            <button type="button"
+                                    class="chip-remove-btn"
+                                    title="Bỏ đoạn đường này"
+                                    @onclick="() => ToggleRoadInScheduleAsync(roadId)">
+                                ✕
+                            </button>
+                        </span>
+                    }
+                </div>
+            }
+
+            <div class="search-box mb-1.5">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input class="search-input"
+                       placeholder="Tìm tên đường để chọn nhanh cả tuyến..."
+                       @bind="roadPickerKeyword"
+                       @bind:event="oninput" />
+                @if (!string.IsNullOrWhiteSpace(roadPickerKeyword))
+                {
+                    <button type="button" class="search-clear" @onclick='() => roadPickerKeyword = ""'>✕</button>
+                }
+            </div>
+
+            <div class="road-group-picker custom-scroll">
+                @foreach (var grp in FilteredRoadGroups)
+                {
+                    var selectedCount = grp.Edges.Count(e => EditingSchedule.RoadIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase));
+                    var allSelected = selectedCount == grp.Edges.Count;
+                    <div class="road-group-row @(selectedCount > 0 ? "has-selected" : "")">
+                        <div class="min-w-0 flex-grow-1">
+                            <div class="road-group-name text-truncate" title="@grp.Name">@grp.Name</div>
+                            <div class="road-group-meta">
+                                @grp.Edges.Count đoạn @(selectedCount > 0 ? $"• đã chọn {selectedCount}" : "")
+                            </div>
+                        </div>
+                        <button type="button"
+                                class="btn btn-xs rounded-pill flex-shrink-0 @(allSelected ? "btn-outline-danger" : "btn-outline-primary")"
+                                @onclick="() => ToggleRoadGroupAsync(grp.Edges, !allSelected)">
+                            @(allSelected ? "Bỏ tuyến" : (grp.Edges.Count > 1 ? "+ Cả tuyến" : "+ Chọn"))
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="scheduleEnabledToggle" @bind="EditingSchedule.IsEnabled" />
+            <label class="form-check-label small fw-semibold" for="scheduleEnabledToggle">
+                Kích hoạt lịch hẹn này tự động
+            </label>
+        </div>
+
+        <div class="d-flex gap-2 pb-1">
+            <button type="button"
+                    class="btn btn-primary btn-sm rounded-pill flex-fill fw-semibold"
+                    disabled="@IsBusy"
+                    @onclick="OnSaveEdit">
+                💾 Lưu lịch hẹn
+            </button>
+            <button type="button"
+                    class="btn btn-light border btn-sm rounded-pill px-3"
+                    disabled="@IsBusy"
+                    @onclick="OnCancelEdit">
+                Hủy
+            </button>
+        </div>
+    </div>
+}
+else
+{
+    <!-- ==================== DANH SÁCH LỊCH HẸN & MÔ PHỎNG ==================== -->
+    <div class="d-flex flex-column gap-2 flex-grow-1 min-h-0">
+        <!-- Mẫu tạo nhanh -->
+        <div class="quick-templates-box">
+            <div class="d-flex justify-content-between align-items-center mb-1.5">
+                <span class="schedule-section-title">⚡ Tạo lịch nhanh</span>
+                <button type="button"
+                        class="btn btn-primary btn-xs rounded-pill px-2.5 fw-semibold"
+                        @onclick="OnCreateCustom">
+                    + Tạo lịch mới
+                </button>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+                <button type="button"
+                        class="btn btn-xs btn-light border rounded-pill template-chip"
+                        title="Thứ 2 hàng tuần (06:45 – 08:00) vì lý do chào cờ"
+                        @onclick="OnCreateFlagRaisingTemplate">
+                    🚩 Chào cờ sáng T2
+                </button>
+                <button type="button"
+                        class="btn btn-xs btn-light border rounded-pill template-chip"
+                        title="Thứ 2 – Thứ 6 (06:30 – 07:30) phân luồng buổi sáng"
+                        @onclick="OnCreateMorningTemplate">
+                    🌅 Chặn buổi sáng
+                </button>
+            </div>
+        </div>
+
+        <!-- Bộ mô phỏng thử theo khung giờ -->
+        <div class="sim-bar @(SimulatedTime.HasValue ? "active" : "")">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="schedule-section-title">
+                    @(SimulatedTime.HasValue ? "🕒 Đang xem mô phỏng bản đồ" : "🔍 Kiểm tra thử theo khung giờ")
+                </span>
+                @if (SimulatedTime.HasValue)
+                {
+                    <button type="button"
+                            class="btn btn-link btn-xs p-0 text-decoration-none text-danger fw-semibold"
+                            @onclick="ClearSimulationAsync">
+                        Về hiện tại
+                    </button>
+                }
+            </div>
+            <div class="d-flex flex-wrap gap-1 mb-1.5">
+                <button type="button"
+                        class="btn btn-xs rounded-pill @(IsQuickSimMondayMorning ? "btn-warning text-dark fw-semibold" : "btn-light border")"
+                        @onclick="SimulateMondayMorningAsync">
+                    Thử sáng T2 (07:00)
+                </button>
+                <button type="button"
+                        class="btn btn-xs rounded-pill @(IsQuickSimWeekdayMorning ? "btn-warning text-dark fw-semibold" : "btn-light border")"
+                        @onclick="SimulateTuesdayMorningAsync">
+                    Thử sáng T3 (07:00)
+                </button>
+                <button type="button"
+                        class="btn btn-xs rounded-pill @(showCustomSimInputs ? "btn-dark fw-semibold" : "btn-light border")"
+                        @onclick="() => showCustomSimInputs = !showCustomSimInputs">
+                    Tùy chọn giờ...
+                </button>
+            </div>
+
+            @if (showCustomSimInputs)
+            {
+                <div class="row g-1 align-items-center mt-1">
+                    <div class="col-6">
+                        <input type="date"
+                               class="form-control form-control-sm modern-input"
+                               value="@simDateInput.ToString("yyyy-MM-dd")"
+                               @onchange="OnSimDateChangedAsync" />
+                    </div>
+                    <div class="col-6">
+                        <input type="time"
+                               class="form-control form-control-sm modern-input"
+                               value="@simTimeInput.ToString("HH:mm")"
+                               @onchange="OnSimTimeChangedAsync" />
+                    </div>
+                </div>
+            }
+
+            @if (SimulatedTime.HasValue)
+            {
+                <div class="sim-status-note mt-1">
+                    Xem trạng thái lúc <strong>@FormatDayAndTime(SimulatedTime.Value)</strong>:
+                    có <strong>@SimulatedActiveRoadCount</strong> đoạn đường bị chặn theo lịch.
+                </div>
+            }
+        </div>
+
+        <!-- Danh sách lịch hẹn đã lưu -->
+        <div class="schedule-list custom-scroll flex-grow-1">
+            @{
+                var evalTime = SimulatedTime ?? DateTime.Now;
+            }
+            @if (Schedules.Count == 0)
+            {
+                <div class="empty-schedule-state">
+                    <div class="empty-schedule-icon">⏰</div>
+                    <div class="fw-semibold text-dark small mb-1">Chưa có lịch hẹn chặn đường nào</div>
+                    <div class="text-muted" style="font-size: 11.5px;">
+                        Bấm <strong>🚩 Chào cờ sáng T2</strong>, <strong>🌅 Chặn buổi sáng</strong> hoặc bấm trực tiếp lên tuyến đường trên bản đồ để tạo lịch hẹn tự động.
+                    </div>
+                </div>
+            }
+            else
+            {
+                @foreach (var item in Schedules)
+                {
+                    var isActive = item.IsActiveAt(evalTime);
+                    var isPastOnce = item.IsPastOnceSchedule(evalTime);
+                    var isPreviewing = string.Equals(PreviewScheduleId, item.Id, StringComparison.OrdinalIgnoreCase);
+                    var nextRun = !isActive ? item.GetNextActivation(evalTime) : null;
+
+                    <div class="schedule-card @(isActive ? "is-active" : "") @(!item.IsEnabled ? "is-disabled" : "") @(isPreviewing ? "is-previewing" : "")">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="min-w-0 flex-grow-1">
+                                <div class="d-flex align-items-center gap-1.5 flex-wrap">
+                                    <span class="schedule-name text-truncate">@item.Name</span>
+                                    @if (!item.IsEnabled)
+                                    {
+                                        <span class="sched-badge sched-badge-muted">⏸ Đã tắt</span>
+                                    }
+                                    else if (isActive)
+                                    {
+                                        <span class="sched-badge sched-badge-live">
+                                            @(SimulatedTime.HasValue ? "🟠 Sẽ chặn" : "🟢 Đang chặn")
+                                        </span>
+                                    }
+                                    else if (isPastOnce)
+                                    {
+                                        <span class="sched-badge sched-badge-muted">✓ Đã kết thúc</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="sched-badge sched-badge-wait">⏰ Đang chờ</span>
+                                    }
+                                </div>
+                                <div class="schedule-summary mt-0.5">
+                                    🗓️ @item.GetScheduleSummary()
+                                </div>
+                            </div>
+
+                            <div class="form-check form-switch m-0 flex-shrink-0" title="Bật / tắt lịch hẹn">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       checked="@item.IsEnabled"
+                                       disabled="@IsBusy"
+                                       @onchange="e => OnToggleEnabled.InvokeAsync((item.Id, e.Value is bool b && b))" />
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(item.Reason))
+                        {
+                            <div class="schedule-reason mt-1">@item.Reason</div>
+                        }
+
+                        <div class="schedule-roads-summary mt-1.5">
+                            @{
+                                var distinctNames = item.RoadIds
+                                    .Select(id => GraphEdges.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))?.Name ?? id)
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .ToList();
+                            }
+                            <span class="fw-semibold text-dark">@item.RoadIds.Count đoạn đường:</span>
+                            <span class="text-secondary">@string.Join(", ", distinctNames.Take(3))@(distinctNames.Count > 3 ? $" (+{distinctNames.Count - 3})" : "")</span>
+                        </div>
+
+                        @if (nextRun.HasValue && item.IsEnabled && !isActive)
+                        {
+                            <div class="schedule-next-run mt-1">
+                                Kích hoạt tiếp: @FormatDayAndTime(nextRun.Value)
+                            </div>
+                        }
+
+                        <div class="d-flex flex-wrap gap-1 mt-2 pt-1.5 border-top">
+                            <button type="button"
+                                    class="btn btn-xs rounded-pill @(isPreviewing ? "btn-primary fw-semibold" : "btn-light border")"
+                                    @onclick="() => OnPreviewSchedule.InvokeAsync(isPreviewing ? null : item.Id)">
+                                @(isPreviewing ? "👀 Đang hiện trên map" : "📍 Xem trên map")
+                            </button>
+                            <button type="button"
+                                    class="btn btn-xs btn-light border rounded-pill"
+                                    @onclick="() => OnEditSchedule.InvokeAsync(item)">
+                                ✏️ Sửa
+                            </button>
+                            <button type="button"
+                                    class="btn btn-xs btn-outline-danger rounded-pill ms-auto"
+                                    disabled="@IsBusy"
+                                    @onclick="() => OnDeleteSchedule.InvokeAsync(item.Id)">
+                                🗑️ Xóa
+                            </button>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record TimePreset(string Label, TimeOnly Start, TimeOnly End);
+    private sealed record ReasonPreset(string Icon, string Label, string StatusType, string Reason);
+    private sealed record RoadGroup(string Name, List<GraphEdgeDto> Edges);
+
+    private static readonly DayOfWeek[] OrderedWeekDays =
+    [
+        DayOfWeek.Monday,
+        DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday,
+        DayOfWeek.Thursday,
+        DayOfWeek.Friday,
+        DayOfWeek.Saturday,
+        DayOfWeek.Sunday
+    ];
+
+    private static readonly IReadOnlyList<TimePreset> TimePresets =
+    [
+        new("Chào cờ (06:45–08:00)", new TimeOnly(6, 45), new TimeOnly(8, 0)),
+        new("Vào ca sáng (06:30–07:30)", new TimeOnly(6, 30), new TimeOnly(7, 30)),
+        new("Cả buổi sáng (07:00–11:30)", new TimeOnly(7, 0), new TimeOnly(11, 30)),
+        new("Tan tầm (16:45–17:30)", new TimeOnly(16, 45), new TimeOnly(17, 30))
+    ];
+
+    private static readonly IReadOnlyList<ReasonPreset> ReasonPresets =
+    [
+        new("🚩", "Chào cờ đầu tuần", "closed", "Lễ chào cờ sáng đầu tuần, tạm cấm phương tiện qua khu vực sân điều lệnh"),
+        new("🌅", "Vào ca buổi sáng", "closed", "Điều tiết giao thông buổi sáng giờ vào ca, hạn chế phương tiện qua tuyến"),
+        new("🎖️", "Sự kiện / lễ tập trung", "closed", "Phục vụ sự kiện / nghi lễ theo lịch của học viện"),
+        new("🛠️", "Bảo trì định kỳ", "maintenance", "Bảo trì / vệ sinh tuyến đường theo lịch định kỳ")
+    ];
+
+    [Parameter] public IReadOnlyList<RoadBlockSchedule> Schedules { get; set; } = Array.Empty<RoadBlockSchedule>();
+    [Parameter] public IReadOnlyList<GraphEdgeDto> GraphEdges { get; set; } = Array.Empty<GraphEdgeDto>();
+    [Parameter] public RoadBlockSchedule? EditingSchedule { get; set; }
+    [Parameter] public bool IsEditingExisting { get; set; }
+    [Parameter] public string? PreviewScheduleId { get; set; }
+    [Parameter] public DateTime? SimulatedTime { get; set; }
+    [Parameter] public int SimulatedActiveRoadCount { get; set; }
+    [Parameter] public string? ValidationError { get; set; }
+    [Parameter] public bool IsBusy { get; set; }
+
+    [Parameter] public EventCallback OnCreateCustom { get; set; }
+    [Parameter] public EventCallback OnCreateFlagRaisingTemplate { get; set; }
+    [Parameter] public EventCallback OnCreateMorningTemplate { get; set; }
+    [Parameter] public EventCallback<RoadBlockSchedule> OnEditSchedule { get; set; }
+    [Parameter] public EventCallback OnSaveEdit { get; set; }
+    [Parameter] public EventCallback OnCancelEdit { get; set; }
+    [Parameter] public EventCallback OnEditingChanged { get; set; }
+    [Parameter] public EventCallback<string> OnDeleteSchedule { get; set; }
+    [Parameter] public EventCallback<(string Id, bool Enabled)> OnToggleEnabled { get; set; }
+    [Parameter] public EventCallback<string?> OnPreviewSchedule { get; set; }
+    [Parameter] public EventCallback<DateTime?> OnSimulatedTimeChanged { get; set; }
+    [Parameter] public EventCallback<string> OnFlyToRoad { get; set; }
+
+    private string roadPickerKeyword = "";
+    private bool showCustomSimInputs;
+    private DateOnly simDateInput = DateOnly.FromDateTime(DateTime.Now);
+    private TimeOnly simTimeInput = new(7, 0);
+
+    private bool IsQuickSimMondayMorning =>
+        SimulatedTime.HasValue
+        && SimulatedTime.Value.DayOfWeek == DayOfWeek.Monday
+        && SimulatedTime.Value.Hour == 7
+        && SimulatedTime.Value.Minute == 0;
+
+    private bool IsQuickSimWeekdayMorning =>
+        SimulatedTime.HasValue
+        && SimulatedTime.Value.DayOfWeek == DayOfWeek.Tuesday
+        && SimulatedTime.Value.Hour == 7
+        && SimulatedTime.Value.Minute == 0;
+
+    private IEnumerable<RoadGroup> FilteredRoadGroups => GraphEdges
+        .GroupBy(e => string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+        .Select(g => new RoadGroup(g.Key, g.OrderBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToList()))
+        .Where(g => string.IsNullOrWhiteSpace(roadPickerKeyword)
+            || g.Name.Contains(roadPickerKeyword, StringComparison.OrdinalIgnoreCase)
+            || g.Edges.Any(e => e.Id.Contains(roadPickerKeyword, StringComparison.OrdinalIgnoreCase)))
+        .OrderByDescending(g => EditingSchedule is not null && g.Edges.Any(e => EditingSchedule.RoadIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase)))
+        .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase);
+
+    private void SetRecurrence(RoadScheduleRecurrence recurrence)
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.Recurrence = recurrence;
+        if (recurrence == RoadScheduleRecurrence.Weekly && EditingSchedule.DaysOfWeek.Count == 0)
+        {
+            EditingSchedule.DaysOfWeek.Add(DayOfWeek.Monday);
+        }
+        else if (recurrence == RoadScheduleRecurrence.Once && !EditingSchedule.SpecificDate.HasValue)
+        {
+            EditingSchedule.SpecificDate = DateOnly.FromDateTime(DateTime.Now);
+        }
+    }
+
+    private void ToggleDayOfWeek(DayOfWeek day)
+    {
+        if (EditingSchedule is null) return;
+        if (EditingSchedule.DaysOfWeek.Contains(day))
+            EditingSchedule.DaysOfWeek.Remove(day);
+        else
+            EditingSchedule.DaysOfWeek.Add(day);
+        EditingSchedule.DaysOfWeek = RoadBlockSchedule.NormalizeDays(EditingSchedule.DaysOfWeek);
+    }
+
+    private void SelectMondayOnly()
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.DaysOfWeek = [DayOfWeek.Monday];
+    }
+
+    private void SelectWeekdays()
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.DaysOfWeek =
+        [
+            DayOfWeek.Monday,
+            DayOfWeek.Tuesday,
+            DayOfWeek.Wednesday,
+            DayOfWeek.Thursday,
+            DayOfWeek.Friday
+        ];
+    }
+
+    private void SelectAllDays()
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.DaysOfWeek = OrderedWeekDays.ToList();
+    }
+
+    private void OnSpecificDateChanged(ChangeEventArgs e)
+    {
+        if (EditingSchedule is null) return;
+        if (DateOnly.TryParse(e.Value?.ToString(), out var d))
+            EditingSchedule.SpecificDate = d;
+    }
+
+    private async Task OnStartTimeChanged(ChangeEventArgs e)
+    {
+        if (EditingSchedule is null) return;
+        if (TimeOnly.TryParse(e.Value?.ToString(), out var t))
+        {
+            EditingSchedule.StartTime = t;
+            await NotifyEditChangedAsync();
+        }
+    }
+
+    private async Task OnEndTimeChanged(ChangeEventArgs e)
+    {
+        if (EditingSchedule is null) return;
+        if (TimeOnly.TryParse(e.Value?.ToString(), out var t))
+        {
+            EditingSchedule.EndTime = t;
+            await NotifyEditChangedAsync();
+        }
+    }
+
+    private async Task ApplyTimePreset(TimeOnly start, TimeOnly end)
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.StartTime = start;
+        EditingSchedule.EndTime = end;
+        await NotifyEditChangedAsync();
+    }
+
+    private async Task ApplyReasonPresetAsync(ReasonPreset preset)
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.StatusType = preset.StatusType;
+        EditingSchedule.Reason = preset.Reason;
+        await NotifyEditChangedAsync();
+    }
+
+    private async Task ToggleRoadInScheduleAsync(string roadId)
+    {
+        if (EditingSchedule is null) return;
+        var existing = EditingSchedule.RoadIds.FindIndex(id => string.Equals(id, roadId, StringComparison.OrdinalIgnoreCase));
+        if (existing >= 0)
+            EditingSchedule.RoadIds.RemoveAt(existing);
+        else
+            EditingSchedule.RoadIds.Add(roadId);
+
+        await NotifyEditChangedAsync();
+    }
+
+    private async Task ToggleRoadGroupAsync(List<GraphEdgeDto> edges, bool selectAll)
+    {
+        if (EditingSchedule is null) return;
+        if (selectAll)
+        {
+            foreach (var edge in edges)
+            {
+                if (!EditingSchedule.RoadIds.Contains(edge.Id, StringComparer.OrdinalIgnoreCase))
+                    EditingSchedule.RoadIds.Add(edge.Id);
+            }
+        }
+        else
+        {
+            var ids = edges.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            EditingSchedule.RoadIds.RemoveAll(id => ids.Contains(id));
+        }
+
+        await NotifyEditChangedAsync();
+    }
+
+    private async Task ClearSelectedRoadsAsync()
+    {
+        if (EditingSchedule is null) return;
+        EditingSchedule.RoadIds.Clear();
+        await NotifyEditChangedAsync();
+    }
+
+    private Task NotifyEditChangedAsync() => OnEditingChanged.InvokeAsync();
+
+    private async Task SimulateMondayMorningAsync()
+    {
+        var nextMon = GetUpcomingDay(DayOfWeek.Monday);
+        simDateInput = nextMon;
+        simTimeInput = new TimeOnly(7, 0);
+        await OnSimulatedTimeChanged.InvokeAsync(nextMon.ToDateTime(simTimeInput));
+    }
+
+    private async Task SimulateTuesdayMorningAsync()
+    {
+        var nextTue = GetUpcomingDay(DayOfWeek.Tuesday);
+        simDateInput = nextTue;
+        simTimeInput = new TimeOnly(7, 0);
+        await OnSimulatedTimeChanged.InvokeAsync(nextTue.ToDateTime(simTimeInput));
+    }
+
+    private async Task ClearSimulationAsync()
+    {
+        showCustomSimInputs = false;
+        await OnSimulatedTimeChanged.InvokeAsync(null);
+    }
+
+    private async Task OnSimDateChangedAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var d))
+        {
+            simDateInput = d;
+            await OnSimulatedTimeChanged.InvokeAsync(simDateInput.ToDateTime(simTimeInput));
+        }
+    }
+
+    private async Task OnSimTimeChangedAsync(ChangeEventArgs e)
+    {
+        if (TimeOnly.TryParse(e.Value?.ToString(), out var t))
+        {
+            simTimeInput = t;
+            await OnSimulatedTimeChanged.InvokeAsync(simDateInput.ToDateTime(simTimeInput));
+        }
+    }
+
+    private static DateOnly GetUpcomingDay(DayOfWeek targetDay)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var diff = ((int)targetDay - (int)today.DayOfWeek + 7) % 7;
+        return today.AddDays(diff);
+    }
+
+    private static string FormatDayAndTime(DateTime dt)
+        => $"{RoadBlockSchedule.GetDayLongName(dt.DayOfWeek)}, {dt:dd/MM} lúc {dt:HH:mm}";
+}

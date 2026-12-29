@@ -359,3 +359,28 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
 }
+
+/* ==================== WRAPPER CHỐNG ĐÈ MARKER (GIỮ NGUYÊN STYLE CŨ) ==================== */
+.cm-marker-wrap {
+    pointer-events: none;
+    user-select: none;
+    will-change: transform;
+}
+
+.cm-marker-wrap.is-interactive {
+    pointer-events: auto;
+}
+
+.cm-marker-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: opacity 0.14s ease;
+}
+
+.cm-marker-inner.is-hidden {
+    opacity: 0 !important;
+    visibility: hidden;
+    pointer-events: none !important;
+}

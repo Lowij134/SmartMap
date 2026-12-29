@@ -22,9 +22,7 @@
  * ============================================================================ *@
 @page "/"
 @page "/map"
-@rendermode InteractiveServer
-@using Microsoft.EntityFrameworkCore
-@using MapTesting.Data
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using MapTesting.Algorithm
 @using MapTesting.Services
 @using MapTesting.Models
@@ -32,9 +30,9 @@
 @inject IJSRuntime JS
 @inject ICampusMapDataService MapDataService
 @inject CampusDirectory Store
-@inject IDbContextFactory<CampusDbContext> DbFactory
 @inject IShortestPathAlgorithm ShortestPathAlgorithm
 @inject IRoadStatusService RoadStatusService
+@inject IRoadScheduleService RoadScheduleService
 @inject IParkingService ParkingService
 @inject ILogger<Test> Logger
 @inject RoadTtlLeaseService LeaseService
@@ -515,8 +513,20 @@
                                 var combinedReason = rec.GetCombinedReason();
                                 <button type="button" class="blocked-chip w-100 text-start" title="Xem trên bản đồ" @onclick="() => FlyToRoadAsync(rec.RoadId)">
                                     <span class="text-truncate">
-                                        <strong>@rec.GetStatusLabel()</strong> • @(edge?.Name ?? rec.RoadId)@(string.IsNullOrWhiteSpace(combinedReason) ? "" : $" — {combinedReason}")
-                                        @if (lease is not null)
+                                        @if (rec.IsScheduled)
+                                        {
+                                            <strong>⏰ @rec.GetStatusLabel()</strong>
+                                        }
+                                        else
+                                        {
+                                            <strong>@rec.GetStatusLabel()</strong>
+                                        }
+                                        • @(edge?.Name ?? rec.RoadId)@(string.IsNullOrWhiteSpace(combinedReason) ? "" : $" — {combinedReason}")
+                                        @if (rec.IsScheduled && !string.IsNullOrWhiteSpace(rec.ScheduleWindowLabel))
+                                        {
+                                            <span> • Lịch: @(string.IsNullOrWhiteSpace(rec.ScheduleName) ? rec.ScheduleWindowLabel : $"{rec.ScheduleName} ({rec.ScheduleWindowLabel})")</span>
+                                        }
+                                        else if (lease is not null)
                                         {
                                             <span> • @RoadTtlLeaseService.FormatMetaLine(lease, DateTimeOffset.Now)</span>
                                         }
@@ -1098,6 +1108,74 @@
             </div>
         </div>
 
+        @if (enabledRoadSchedules.Count > 0)
+        {
+            var nowLocal = DateTime.Now;
+            var activeSchedCount = enabledRoadSchedules.Count(s => s.IsActiveAt(nowLocal));
+            <div class="map-schedule-overlay" role="region" aria-label="Các khung giờ chặn đường theo lịch">
+                <div class="d-flex justify-content-between align-items-center gap-2 @(showScheduleOverlay ? "mb-1.5" : "")">
+                    <div class="d-flex align-items-center gap-1.5 min-w-0">
+                        <span class="schedule-overlay-title text-truncate">⏰ Lịch chặn đường</span>
+                        <span class="schedule-overlay-count @(activeSchedCount > 0 ? "is-live" : "")">
+                            @(activeSchedCount > 0 ? $"{activeSchedCount} đang chặn" : $"{enabledRoadSchedules.Count} lịch")
+                        </span>
+                    </div>
+                    <button type="button"
+                            class="legend-toggle-btn flex-shrink-0"
+                            @onclick="() => showScheduleOverlay = !showScheduleOverlay">
+                        @(showScheduleOverlay ? "Thu gọn" : "Mở")
+                    </button>
+                </div>
+
+                @if (showScheduleOverlay)
+                {
+                    <div class="schedule-overlay-list custom-scroll">
+                        @foreach (var sched in enabledRoadSchedules)
+                        {
+                            var isLive = sched.IsActiveAt(nowLocal);
+                            var isSelectedPreview = string.Equals(previewedScheduleId, sched.Id, StringComparison.OrdinalIgnoreCase);
+                            <button type="button"
+                                    class="schedule-overlay-item @(isLive ? "is-live" : "") @(isSelectedPreview ? "is-previewed" : "")"
+                                    title="Bấm để xem các tuyến đường thuộc khung giờ này trên bản đồ"
+                                    @onclick="() => ToggleScheduleOnMapAsync(sched)">
+                                <div class="d-flex justify-content-between align-items-start gap-1.5">
+                                    <span class="schedule-overlay-name text-truncate">@sched.Name</span>
+                                    @if (isLive)
+                                    {
+                                        <span class="schedule-pill-live">Đang chặn</span>
+                                    }
+                                    else if (isSelectedPreview)
+                                    {
+                                        <span class="schedule-pill-preview">Đang xem</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="schedule-pill-upcoming">Theo lịch</span>
+                                    }
+                                </div>
+                                <div class="schedule-overlay-time">
+                                    🗓️ @sched.GetScheduleSummary() • @sched.RoadIds.Count tuyến
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(sched.Reason))
+                                {
+                                    <div class="schedule-overlay-reason text-truncate">@sched.Reason</div>
+                                }
+                            </button>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(previewedScheduleId))
+                    {
+                        <button type="button"
+                                class="btn btn-link btn-xs p-0 mt-1 text-decoration-none text-secondary fw-semibold"
+                                style="font-size: 11px;"
+                                @onclick="ClearSchedulePreviewAsync">
+                            ✕ Ẩn xem trước tuyến lịch hẹn
+                        </button>
+                    }
+                }
+            </div>
+        }
+
         @if (isGpsNavigating || hasArrivedGps)
         {
             <div class="gps-nav-banner @(hasArrivedGps ? "arrived" : "")">
@@ -1241,6 +1319,7 @@
                 <div class="legend-item"><span class="legend-line legend-motorbike"></span> Tuyến Xe máy</div>
                 <div class="legend-item"><span class="legend-line legend-car"></span> Tuyến Ô tô</div>
                 <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường đang chặn (sửa / hỏng)</div>
+                <div class="legend-item"><span class="legend-line legend-scheduled"></span> Đường chặn theo lịch hẹn</div>
             }
         </div>
     </main>
@@ -1321,6 +1400,9 @@
     private string travelMode = "walk";
     private readonly HashSet<string> blockedRoadIds = new(StringComparer.OrdinalIgnoreCase);
     private List<RoadStatusRecord> activeBlockedRoads = new();
+    private List<RoadBlockSchedule> enabledRoadSchedules = new();
+    private bool showScheduleOverlay = true;
+    private string? previewedScheduleId;
     private bool isDisposed;
     private string? routeError;
     private RouteResult? routeResult;
@@ -1357,13 +1439,16 @@
     protected override async Task OnInitializedAsync()
     {
         RoadStatusService.OnRoadStatusesChanged += HandleRoadStatusesChanged;
+        RoadScheduleService.OnSchedulesChanged += HandleRoadStatusesChanged;
         ParkingService.OnParkingChanged += HandleParkingChanged;
         MapDataService.OnBuildingsChanged += HandleBuildingsChanged;
         Store.Changed += HandleDirectoryChanged;
-        await LoadCampusJsonAsync();
-        await LoadDirectoryAndBuildingsAsync();
-        await LoadBlockedRoadsAsync();
-        await RefreshParkingLotsAsync();
+        await Task.WhenAll(
+            LoadCampusJsonAsync(),
+            LoadDirectoryAndBuildingsAsync(rebuildIndex: false),
+            LoadBlockedRoadsAsync(),
+            RefreshParkingLotsAsync());
+        RebuildSearchIndex();
     }
 
     private void SyncDepartments() => directoryFilter.SyncDepartment(lecturers);
@@ -1401,10 +1486,13 @@
         if (firstRender)
         {
             dotNetRef = DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("campusMapLibre.init", "maplibre-test", dotNetRef);
-            await SyncBlockedRoadsToMapAsync();
-            await SyncParkingToMapAsync();
-            await JS.InvokeVoidAsync("campusMapLibre.setTravelMode", travelMode);
+            var initialState = new
+            {
+                blockedRoads = BuildBlockedRoadsPayload(),
+                parkingStatuses = BuildParkingPayload(),
+                travelMode = travelMode
+            };
+            await JS.InvokeVoidAsync("campusMapLibre.init", "maplibre-test", dotNetRef, initialState);
         }
     }
 
@@ -1423,13 +1511,13 @@
         }
     }
 
-    private async Task LoadDirectoryAndBuildingsAsync()
+    private async Task LoadDirectoryAndBuildingsAsync(bool rebuildIndex = true)
     {
         var merged = new Dictionary<string, BuildingInfo>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
-            var data = await Store.Read();
+            var data = await Store.ReadSnapshotAsync();
             directoryError = false;
             lecturers = data.People.ToArray();
             if (!lecturers.Any(t => t.Faculty == directoryFilter.Faculty))
@@ -1445,37 +1533,9 @@
             Logger.LogWarning(ex, "Không thể nạp danh bạ tòa nhà và giảng viên");
         }
 
-        // Bổ sung dữ liệu phòng/khoa từ SQL Server nếu sẵn có và chưa có trong directory.json
-        try
-        {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var list = await db.Buildings
-                .Include(b => b.Departments)
-                .Include(b => b.Rooms)
-                .AsNoTracking()
-                .ToListAsync();
-            foreach (var sqlB in list)
-            {
-                if (!merged.TryGetValue(sqlB.FeatureId, out var existing))
-                {
-                    merged[sqlB.FeatureId] = sqlB;
-                }
-                else
-                {
-                    if (existing.Rooms.Count == 0 && sqlB.Rooms.Count > 0)
-                        existing.Rooms = sqlB.Rooms;
-                    if (existing.Departments.Count == 0 && sqlB.Departments.Count > 0)
-                        existing.Departments = sqlB.Departments;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.LogDebug(ex, "SQL Server không khả dụng — dùng dữ liệu CampusDirectory");
-        }
-
         buildingsById = merged;
-        RebuildSearchIndex();
+        if (rebuildIndex)
+            RebuildSearchIndex();
     }
 
     private async Task LoadBuildingDetailsAsync(string featureId, int? preferredFloor = null)
@@ -1521,6 +1581,7 @@
         highlightedRoomCode = roomCodeToHighlight;
         selectedParkingDetail = await ParkingService.GetLotByIdAsync(item.Id);
         showDetailDialog = true;
+        await JS.InvokeVoidAsync("campusMapLibre.setSelectedLocation", item.Id);
         await JS.InvokeVoidAsync("campusMapLibre.flyTo", item.Lng, item.Lat);
         await LoadBuildingDetailsAsync(item.Id, preferredFloor);
     }
@@ -1551,10 +1612,17 @@
     {
         selectedLocation = item;
         showDetailDialog = false;
+        await JS.InvokeVoidAsync("campusMapLibre.setSelectedLocation", item.Id);
         await JS.InvokeVoidAsync("campusMapLibre.flyTo", item.Lng, item.Lat);
     }
 
-    private void CloseDetailDialog() => showDetailDialog = false;
+    private async Task CloseDetailDialog()
+    {
+        showDetailDialog = false;
+        try { await JS.InvokeVoidAsync("campusMapLibre.setSelectedLocation", (string?)null); }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+    }
 
     private async Task Toggle3DAsync()
     {
@@ -2209,20 +2277,121 @@
             }
         }
 
-        activeBlockedRoads = saved;
+        // Hợp nhất các tuyến chặn thủ công và các tuyến đang đến giờ chặn theo lịch hẹn
+        var nowLocal = DateTime.Now;
+        var allSchedules = await RoadScheduleService.GetSchedulesAsync();
+        enabledRoadSchedules = allSchedules
+            .Where(s => s.IsEnabled && s.RoadIds.Count > 0 && !s.IsPastOnceSchedule(nowLocal))
+            .OrderByDescending(s => s.IsActiveAt(nowLocal))
+            .ThenBy(s => s.StartTime)
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (!string.IsNullOrEmpty(previewedScheduleId)
+            && !enabledRoadSchedules.Any(s => string.Equals(s.Id, previewedScheduleId, StringComparison.OrdinalIgnoreCase)))
+        {
+            previewedScheduleId = null;
+        }
+
+        var merged = new Dictionary<string, RoadStatusRecord>(StringComparer.OrdinalIgnoreCase);
+        var scheduledActive = await RoadScheduleService.GetActiveScheduledBlocksAsync(nowLocal);
+        foreach (var sched in scheduledActive)
+        {
+            merged[sched.RoadId] = sched;
+        }
+        foreach (var manual in saved)
+        {
+            merged[manual.RoadId] = manual;
+        }
+
+        activeBlockedRoads = merged.Values
+            .OrderBy(r => r.RoadId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         blockedRoadIds.Clear();
         foreach (var r in activeBlockedRoads)
             blockedRoadIds.Add(r.RoadId);
+    }
+
+    private async Task ToggleScheduleOnMapAsync(RoadBlockSchedule schedule)
+    {
+        if (schedule.IsActiveAt(DateTime.Now))
+        {
+            // Lịch đang áp dụng trực tiếp trên bản đồ -> chỉ cần đưa camera tới tuyến đường
+            previewedScheduleId = null;
+            await SyncBlockedRoadsToMapAsync();
+            if (schedule.RoadIds.Count > 0)
+                await FlyToRoadAsync(schedule.RoadIds[0]);
+            return;
+        }
+
+        if (string.Equals(previewedScheduleId, schedule.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            previewedScheduleId = null;
+            await SyncBlockedRoadsToMapAsync();
+        }
+        else
+        {
+            previewedScheduleId = schedule.Id;
+            await SyncBlockedRoadsToMapAsync();
+            if (schedule.RoadIds.Count > 0)
+                await FlyToRoadAsync(schedule.RoadIds[0]);
+        }
+    }
+
+    private async Task ClearSchedulePreviewAsync()
+    {
+        previewedScheduleId = null;
+        await SyncBlockedRoadsToMapAsync();
+    }
+
+    private BlockedRoadMapPayload[] BuildBlockedRoadsPayload()
+    {
+        var payload = activeBlockedRoads
+            .Select(r => new BlockedRoadMapPayload(
+                r.RoadId,
+                r.StatusType,
+                r.GetStatusLabel(),
+                r.GetCombinedReason(),
+                r.IsScheduled,
+                r.ScheduleWindowLabel,
+                r.ScheduleName,
+                IsPreview: false))
+            .ToList();
+
+        if (!string.IsNullOrEmpty(previewedScheduleId))
+        {
+            var previewSched = enabledRoadSchedules.FirstOrDefault(
+                s => string.Equals(s.Id, previewedScheduleId, StringComparison.OrdinalIgnoreCase));
+            if (previewSched is not null)
+            {
+                var activeIds = activeBlockedRoads
+                    .Select(r => r.RoadId)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var roadId in previewSched.RoadIds)
+                {
+                    if (activeIds.Contains(roadId)) continue;
+                    payload.Add(new BlockedRoadMapPayload(
+                        roadId,
+                        previewSched.StatusType,
+                        previewSched.GetStatusLabel(),
+                        string.IsNullOrWhiteSpace(previewSched.Reason) ? previewSched.Name : previewSched.Reason,
+                        IsScheduled: true,
+                        ScheduleWindow: previewSched.GetScheduleSummary(),
+                        ScheduleName: previewSched.Name,
+                        IsPreview: true));
+                }
+            }
+        }
+
+        return payload.ToArray();
     }
 
     private async Task SyncBlockedRoadsToMapAsync()
     {
         try
         {
-            var payload = activeBlockedRoads
-                .Select(r => new BlockedRoadMapPayload(r.RoadId, r.StatusType, r.GetStatusLabel(), r.GetCombinedReason()))
-                .ToArray();
-            await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
+            await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { BuildBlockedRoadsPayload() });
         }
         catch (JSDisconnectedException) { }
         catch (TaskCanceledException) { }
@@ -2365,6 +2534,9 @@
         {
             selectedParkingDetail = await ParkingService.GetLotByIdAsync(id);
             showDetailDialog = true;
+            try { await JS.InvokeVoidAsync("campusMapLibre.setSelectedLocation", id); }
+            catch (JSDisconnectedException) { }
+            catch (TaskCanceledException) { }
             await InvokeAsync(StateHasChanged);
             await LoadBuildingDetailsAsync(id);
         }
@@ -2385,52 +2557,55 @@
         return "all";
     }
 
+    private ParkingMapPayload[] BuildParkingPayload()
+    {
+        var mode = GetActiveParkingFilterMode();
+        return parkingLots.Select(p =>
+        {
+            var matchesTarget = p.IsAllowedForTarget(parkingTargetFilter);
+            var status = matchesTarget ? p.GetStatusLevel(mode) : "unsupported";
+            string badgeText;
+            if (p.IsClosed)
+            {
+                badgeText = $"🅿️ {p.Code}: Tạm đóng";
+            }
+            else if (!matchesTarget)
+            {
+                badgeText = $"🅿️ {p.Code}: Chỉ {p.AllowedTarget}";
+            }
+            else if (mode is "car" or "motorbike")
+            {
+                var icon = mode == "car" ? "🚗" : "🏍";
+                if (!p.SupportsMode(mode))
+                    badgeText = $"🅿️ {p.Code}: 🚫 Không đỗ {TravelModeHelper.GetLabel(mode).ToLowerInvariant()}";
+                else if (p.GetAvailableForMode(mode) <= 0)
+                    badgeText = $"🅿️ {p.Code}: {icon} Đầy";
+                else
+                    badgeText = $"🅿️ {p.Code}: {icon} {p.GetAvailableForMode(mode)}/{p.GetCapacityForMode(mode)}";
+            }
+            else
+            {
+                badgeText = $"🅿️ {p.Code}: {FormatLotSummaryBadge(p)}";
+            }
+
+            var motoInfo = p.SupportsMotorbike ? $"{p.MotorbikeAvailable}/{p.MotorbikeCapacity} xe máy" : "không nhận xe máy";
+            var carInfo = p.SupportsCar ? $"{p.CarAvailable}/{p.CarCapacity} ô tô" : "không nhận ô tô";
+
+            return new ParkingMapPayload(
+                LotId: p.LotId,
+                BadgeText: badgeText,
+                StatusLevel: status,
+                DetailText: $"{p.Name} ({p.AllowedTarget}) - Trống {motoInfo}, {carInfo}",
+                IsSelected: selectedParkingRec is not null && string.Equals(selectedParkingRec.Lot.LotId, p.LotId, StringComparison.OrdinalIgnoreCase)
+            );
+        }).ToArray();
+    }
+
     private async Task SyncParkingToMapAsync()
     {
         try
         {
-            var mode = GetActiveParkingFilterMode();
-            var payload = parkingLots.Select(p =>
-            {
-                var matchesTarget = p.IsAllowedForTarget(parkingTargetFilter);
-                var status = matchesTarget ? p.GetStatusLevel(mode) : "unsupported";
-                string badgeText;
-                if (p.IsClosed)
-                {
-                    badgeText = $"🅿️ {p.Code}: Tạm đóng";
-                }
-                else if (!matchesTarget)
-                {
-                    badgeText = $"🅿️ {p.Code}: Chỉ {p.AllowedTarget}";
-                }
-                else if (mode is "car" or "motorbike")
-                {
-                    var icon = mode == "car" ? "🚗" : "🏍";
-                    if (!p.SupportsMode(mode))
-                        badgeText = $"🅿️ {p.Code}: 🚫 Không đỗ {TravelModeHelper.GetLabel(mode).ToLowerInvariant()}";
-                    else if (p.GetAvailableForMode(mode) <= 0)
-                        badgeText = $"🅿️ {p.Code}: {icon} Đầy";
-                    else
-                        badgeText = $"🅿️ {p.Code}: {icon} {p.GetAvailableForMode(mode)}/{p.GetCapacityForMode(mode)}";
-                }
-                else
-                {
-                    badgeText = $"🅿️ {p.Code}: {FormatLotSummaryBadge(p)}";
-                }
-
-                var motoInfo = p.SupportsMotorbike ? $"{p.MotorbikeAvailable}/{p.MotorbikeCapacity} xe máy" : "không nhận xe máy";
-                var carInfo = p.SupportsCar ? $"{p.CarAvailable}/{p.CarCapacity} ô tô" : "không nhận ô tô";
-
-                return new ParkingMapPayload(
-                    LotId: p.LotId,
-                    BadgeText: badgeText,
-                    StatusLevel: status,
-                    DetailText: $"{p.Name} ({p.AllowedTarget}) - Trống {motoInfo}, {carInfo}",
-                    IsSelected: selectedParkingRec is not null && string.Equals(selectedParkingRec.Lot.LotId, p.LotId, StringComparison.OrdinalIgnoreCase)
-                );
-            }).ToArray();
-
-            await JS.InvokeVoidAsync("campusMapLibre.setParkingStatuses", new object[] { payload });
+            await JS.InvokeVoidAsync("campusMapLibre.setParkingStatuses", new object[] { BuildParkingPayload() });
         }
         catch (JSDisconnectedException) { }
         catch (TaskCanceledException) { }
@@ -2532,6 +2707,7 @@
     {
         isDisposed = true;
         RoadStatusService.OnRoadStatusesChanged -= HandleRoadStatusesChanged;
+        RoadScheduleService.OnSchedulesChanged -= HandleRoadStatusesChanged;
         ParkingService.OnParkingChanged -= HandleParkingChanged;
         MapDataService.OnBuildingsChanged -= HandleBuildingsChanged;
         Store.Changed -= HandleDirectoryChanged;
@@ -2539,6 +2715,7 @@
         try { await JS.InvokeVoidAsync("campusMapLibre.dispose", "maplibre-test"); }
         catch (JSDisconnectedException) { }
         catch (TaskCanceledException) { }
+        catch (InvalidOperationException) { }
         dotNetRef?.Dispose();
     }
 

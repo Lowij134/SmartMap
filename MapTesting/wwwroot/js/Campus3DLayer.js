@@ -187,6 +187,9 @@ window.Campus3DLayer = {
         let hoveredBuildingId = null;
         let grassMaterial = null;
         let flowerMaterial = null;
+        let isRemoved = false;
+        let foliageTimerId = null;
+        let repaintTimerId = null;
         const startTime = performance.now();
 
         // Ánh sáng tự nhiên: bầu trời xanh + mặt đất cỏ + nắng ấm hướng Tây Nam
@@ -307,7 +310,7 @@ window.Campus3DLayer = {
                 if (sub === 'monument') {
                     const step1 = new THREE.Mesh(
                         new THREE.ExtrudeGeometry(shape, { depth: 1.2, bevelEnabled: false }),
-                        plinthMat.clone()
+                        plinthMat
                     );
                     group.add(step1);
 
@@ -317,7 +320,7 @@ window.Campus3DLayer = {
                     if (step2Shape) {
                         const step2 = new THREE.Mesh(
                             new THREE.ExtrudeGeometry(step2Shape, { depth: 1.4, bevelEnabled: false }),
-                            trimMat.clone()
+                            trimMat
                         );
                         step2.position.z = 1.2;
                         group.add(step2);
@@ -325,7 +328,7 @@ window.Campus3DLayer = {
 
                     const obelisk = new THREE.Mesh(
                         new THREE.CylinderGeometry(0.65, 1.35, height - 1.5, 4),
-                        goldMat.clone()
+                        goldMat
                     );
                     obelisk.rotation.x = Math.PI / 2;
                     obelisk.rotation.y = Math.PI / 4;
@@ -340,20 +343,18 @@ window.Campus3DLayer = {
                 // Bệ đá chân tường (0 -> 0.45m)
                 const plinthH = 0.45;
                 const plinthGeom = new THREE.ExtrudeGeometry(shape, { depth: plinthH, bevelEnabled: false });
-                const plinthMesh = new THREE.Mesh(plinthGeom, plinthMat.clone());
+                const plinthMesh = new THREE.Mesh(plinthGeom, plinthMat);
                 group.add(plinthMesh);
 
-                // Thân tòa nhà chính với mặt tiền cửa sổ & tầng
+                // Thân tòa nhà chính với mặt tiền cửa sổ & tầng (dùng chung material để giảm shader compile)
                 const bodyH = Math.max(1.8, height - plinthH);
                 const bodyGeom = new THREE.ExtrudeGeometry(shape, {
                     depth: bodyH,
                     bevelEnabled: false
                 });
                 const baseFacadeMat = facadeMaterials[sub] || facadeMaterials.service;
-                const bodyMat = baseFacadeMat.clone();
-                const roofCapMat = roofMaterials.concrete.clone();
                 // ExtrudeGeometry: materialIndex 0 = nắp trên/dưới, 1 = các mặt tường xung quanh
-                const bodyMesh = new THREE.Mesh(bodyGeom, [roofCapMat, bodyMat]);
+                const bodyMesh = new THREE.Mesh(bodyGeom, [roofMaterials.concrete, baseFacadeMat]);
                 bodyMesh.position.z = plinthH;
                 group.add(bodyMesh);
 
@@ -366,7 +367,7 @@ window.Campus3DLayer = {
                     bevelSize: 0.18,
                     bevelSegments: 1
                 });
-                const corniceMesh = new THREE.Mesh(corniceGeom, trimMat.clone());
+                const corniceMesh = new THREE.Mesh(corniceGeom, trimMat);
                 corniceMesh.position.z = height;
                 group.add(corniceMesh);
 
@@ -374,23 +375,23 @@ window.Campus3DLayer = {
                 const roofBaseZ = height + corniceH + 0.12;
                 if (sub === 'admin') {
                     const hipGeom = createHippedRoofGeometry(outer, roofBaseZ, 2.6, 0.38);
-                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.cobalt.clone()));
+                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.cobalt));
                 } else if (sub === 'academic' || sub === 'dining' || sub === 'medical') {
                     const hipGeom = createHippedRoofGeometry(outer, roofBaseZ, 1.9, 0.42);
-                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.terracotta.clone()));
+                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.terracotta));
                 } else if (sub === 'sports') {
                     const hipGeom = createHippedRoofGeometry(outer, roofBaseZ, 2.8, 0.25);
-                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.slate.clone()));
+                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.slate));
                 } else if (sub === 'parking') {
                     const hipGeom = createHippedRoofGeometry(outer, roofBaseZ, 0.9, 0.65);
-                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.slate.clone()));
+                    if (hipGeom) group.add(new THREE.Mesh(hipGeom, roofMaterials.slate));
                 } else {
                     // Công trình phụ trợ: mái bằng + cụm điều hòa / bồn nước kỹ thuật
                     const unitCount = 2;
                     for (let u = 0; u < unitCount; u++) {
                         const unit = new THREE.Mesh(
                             new THREE.BoxGeometry(1.6, 1.2, 0.9),
-                            hvacMat.clone()
+                            hvacMat
                         );
                         unit.position.set(cx + (u - 0.5) * 2.5, cy, roofBaseZ + 0.45);
                         group.add(unit);
@@ -435,21 +436,21 @@ window.Campus3DLayer = {
 
             if (greenPolys.length === 0) return;
 
-            // Tạo hình học 1 sợi cỏ 3D vát nhọn 2 đốt (gốc -> giữa -> ngọn hơi cong)
+            // Tạo hình học 1 sợi cỏ 3D vát nhọn 2 đốt (bản lá hơi rộng để thảm cỏ dày dù giảm số sợi)
             const createBladeGeometry = () => {
                 const positions = new Float32Array([
                     // Đốt dưới
-                    -0.06, 0.0, 0.0,
-                     0.06, 0.0, 0.0,
-                    -0.038, 0.02, 0.52,
+                    -0.085, 0.0, 0.0,
+                     0.085, 0.0, 0.0,
+                    -0.052, 0.02, 0.52,
 
-                    -0.038, 0.02, 0.52,
-                     0.06, 0.0, 0.0,
-                     0.038, 0.02, 0.52,
+                    -0.052, 0.02, 0.52,
+                     0.085, 0.0, 0.0,
+                     0.052, 0.02, 0.52,
 
                     // Đốt ngọn vát nhọn
-                    -0.038, 0.02, 0.52,
-                     0.038, 0.02, 0.52,
+                    -0.052, 0.02, 0.52,
+                     0.052, 0.02, 0.52,
                      0.0, 0.08, 1.0
                 ]);
                 const geom = new THREE.BufferGeometry();
@@ -458,13 +459,16 @@ window.Campus3DLayer = {
                 return geom;
             };
 
-            const grassMatrices = [];
-            const grassColors = [];
+            const targetTotalBlades = 7500;
+            const maxBlades = targetTotalBlades + greenPolys.length * 250;
+            const grassTransformBuf = new Float32Array(maxBlades * 6); // x, y, wScale, hScale, tiltX, rotZ
+            const grassColorBuf = new Float32Array(maxBlades * 3);     // r, g, b
+            let grassCount = 0;
+
             const flowerMatrices = [];
             const flowerColors = [];
             const treePositions = [];
 
-            const targetTotalBlades = 22000;
             const flowerPalette = [
                 new THREE.Color(0xf43f5e),
                 new THREE.Color(0xec4899),
@@ -474,45 +478,51 @@ window.Campus3DLayer = {
             ];
 
             const dummy = new THREE.Object3D();
+            const tmpColor = new THREE.Color();
 
             for (const poly of greenPolys) {
-                const share = Math.max(250, Math.round((poly.area / totalArea) * targetTotalBlades));
+                const share = Math.max(120, Math.round((poly.area / totalArea) * targetTotalBlades));
                 const isSportsField = poly.sub === 'sports_field';
                 const isFlowerGarden = poly.sub === 'flower_garden';
                 const isOrchard = poly.sub === 'orchard';
 
                 let placed = 0;
                 let attempts = 0;
-                const maxAttempts = share * 6;
+                const maxAttempts = share * 5;
 
-                while (placed < share && attempts < maxAttempts) {
+                while (placed < share && attempts < maxAttempts && grassCount < maxBlades) {
                     attempts++;
                     const x = poly.minX + rand() * (poly.maxX - poly.minX);
                     const y = poly.minY + rand() * (poly.maxY - poly.minY);
                     if (!pointInPolygon(x, y, poly.rings)) continue;
 
-                    // Cụm 2 sợi cỏ đan chéo tại điểm gieo để nhìn dày dặn ở mọi góc quay
                     const hScale = isSportsField ? (0.22 + rand() * 0.14) : (0.32 + rand() * 0.34);
                     const wScale = 0.85 + rand() * 0.65;
                     const rotZ = rand() * Math.PI * 2;
                     const tiltX = (rand() - 0.5) * 0.32;
 
-                    dummy.position.set(x, y, 0.02);
-                    dummy.rotation.set(tiltX, 0, rotZ);
-                    dummy.scale.set(wScale, wScale, hScale);
-                    dummy.updateMatrix();
-                    grassMatrices.push(dummy.matrix.clone());
+                    const tOff = grassCount * 6;
+                    grassTransformBuf[tOff] = x;
+                    grassTransformBuf[tOff + 1] = y;
+                    grassTransformBuf[tOff + 2] = wScale;
+                    grassTransformBuf[tOff + 3] = hScale;
+                    grassTransformBuf[tOff + 4] = tiltX;
+                    grassTransformBuf[tOff + 5] = rotZ;
 
-                    const shade = new THREE.Color().setHSL(
+                    tmpColor.setHSL(
                         0.26 + (rand() - 0.5) * 0.05,
                         0.58 + rand() * 0.18,
                         0.36 + rand() * 0.16
                     );
-                    grassColors.push(shade);
+                    const cOff = grassCount * 3;
+                    grassColorBuf[cOff] = tmpColor.r;
+                    grassColorBuf[cOff + 1] = tmpColor.g;
+                    grassColorBuf[cOff + 2] = tmpColor.b;
+                    grassCount++;
                     placed++;
 
                     // Bông hoa 3D trong Vườn hoa
-                    if (isFlowerGarden && rand() < 0.22 && flowerMatrices.length < 900) {
+                    if (isFlowerGarden && rand() < 0.25 && flowerMatrices.length < 500) {
                         dummy.position.set(x, y, hScale * 0.88 + 0.04);
                         dummy.rotation.set((rand() - 0.5) * 0.3, (rand() - 0.5) * 0.3, rand() * Math.PI * 2);
                         const fs = 0.16 + rand() * 0.12;
@@ -545,7 +555,7 @@ window.Campus3DLayer = {
             }
 
             // InstancedMesh cho toàn bộ sợi cỏ 3D kèm shader gió đung đưa
-            if (grassMatrices.length > 0) {
+            if (grassCount > 0) {
                 const bladeGeom = createBladeGeometry();
                 grassMaterial = new THREE.ShaderMaterial({
                     uniforms: {
@@ -584,11 +594,19 @@ window.Campus3DLayer = {
                     side: THREE.DoubleSide
                 });
 
-                const grassMesh = new THREE.InstancedMesh(bladeGeom, grassMaterial, grassMatrices.length);
+                const grassMesh = new THREE.InstancedMesh(bladeGeom, grassMaterial, grassCount);
                 grassMesh.frustumCulled = false;
-                for (let i = 0; i < grassMatrices.length; i++) {
-                    grassMesh.setMatrixAt(i, grassMatrices[i]);
-                    grassMesh.setColorAt(i, grassColors[i]);
+                for (let i = 0; i < grassCount; i++) {
+                    const tOff = i * 6;
+                    dummy.position.set(grassTransformBuf[tOff], grassTransformBuf[tOff + 1], 0.02);
+                    dummy.rotation.set(grassTransformBuf[tOff + 4], 0, grassTransformBuf[tOff + 5]);
+                    dummy.scale.set(grassTransformBuf[tOff + 2], grassTransformBuf[tOff + 2], grassTransformBuf[tOff + 3]);
+                    dummy.updateMatrix();
+                    grassMesh.setMatrixAt(i, dummy.matrix);
+
+                    const cOff = i * 3;
+                    tmpColor.setRGB(grassColorBuf[cOff], grassColorBuf[cOff + 1], grassColorBuf[cOff + 2]);
+                    grassMesh.setColorAt(i, tmpColor);
                 }
                 grassMesh.instanceMatrix.needsUpdate = true;
                 if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
@@ -657,14 +675,60 @@ window.Campus3DLayer = {
             }
         };
 
+        // Dựng tòa nhà trước để hiện khung hình đầu tức thì; cỏ/hoa/cây dựng nối tiếp ở idle frame
         buildBuildings();
-        buildGrassAndFoliage();
+
+        const scheduleFoliage = () => {
+            const run = () => {
+                foliageTimerId = null;
+                if (isRemoved) return;
+                buildGrassAndFoliage();
+                if (mapRef) mapRef.triggerRepaint();
+            };
+            if (typeof window.requestIdleCallback === 'function') {
+                foliageTimerId = window.requestIdleCallback(run, { timeout: 250 });
+            } else {
+                foliageTimerId = setTimeout(run, 16);
+            }
+        };
 
         // Ma trận chuyển từ hệ mét cục bộ (Đông, Bắc, Cao) sang Mercator
         // Kết hợp với phép chiếu Y-xuống của MapLibre sẽ cho định thức dương (mặt ngoài hướng ra đúng)
         const modelMatrix = new THREE.Matrix4()
             .makeTranslation(origin.x, origin.y, origin.z)
             .scale(new THREE.Vector3(meterScale, -meterScale, meterScale));
+
+        const restoreHover = (bId) => {
+            const grp = buildingGroups.get(bId);
+            if (!grp) return;
+            grp.traverse(obj => {
+                if (!obj.isMesh || !obj.userData._origMat) return;
+                const activeMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                activeMats.forEach(m => { if (m && typeof m.dispose === 'function') m.dispose(); });
+                obj.material = obj.userData._origMat;
+                delete obj.userData._origMat;
+            });
+        };
+
+        const applyHover = (bId) => {
+            const grp = buildingGroups.get(bId);
+            if (!grp) return;
+            grp.traverse(obj => {
+                if (!obj.isMesh || !obj.material) return;
+                obj.userData._origMat = obj.material;
+                if (Array.isArray(obj.material)) {
+                    obj.material = obj.material.map(m => {
+                        const c = m.clone();
+                        if (c.emissive) c.emissive.setHex(0x3b2f00);
+                        return c;
+                    });
+                } else {
+                    const c = obj.material.clone();
+                    if (c.emissive) c.emissive.setHex(0x3b2f00);
+                    obj.material = c;
+                }
+            });
+        };
 
         return {
             id: 'campus-3d-world',
@@ -673,19 +737,8 @@ window.Campus3DLayer = {
 
             setHoveredBuilding: function (nextId) {
                 if (hoveredBuildingId === nextId) return;
-                const setEmissive = (bId, hex) => {
-                    const grp = buildingGroups.get(bId);
-                    if (!grp) return;
-                    grp.traverse(obj => {
-                        if (!obj.isMesh || !obj.material) return;
-                        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-                        mats.forEach(m => {
-                            if (m.emissive) m.emissive.setHex(hex);
-                        });
-                    });
-                };
-                if (hoveredBuildingId) setEmissive(hoveredBuildingId, 0x000000);
-                if (nextId) setEmissive(nextId, 0x3b2f00);
+                if (hoveredBuildingId) restoreHover(hoveredBuildingId);
+                if (nextId) applyHover(nextId);
                 hoveredBuildingId = nextId;
                 if (mapRef) mapRef.triggerRepaint();
             },
@@ -703,6 +756,7 @@ window.Campus3DLayer = {
                 } else if (THREE.sRGBEncoding) {
                     renderer.outputEncoding = THREE.sRGBEncoding;
                 }
+                scheduleFoliage();
             },
 
             render: function (gl, matrix) {
@@ -722,13 +776,36 @@ window.Campus3DLayer = {
                 gl.clear(gl.DEPTH_BUFFER_BIT);
                 renderer.render(scene, camera);
 
-                // Tiếp tục vẽ lại nhẹ nhàng để cỏ 3D đung đưa theo gió
-                if (grassMaterial && mapRef) {
-                    mapRef.triggerRepaint();
+                // Chỉ chạy animation cỏ đung đưa ở ~24fps khi tab đang mở và zoom đủ gần
+                if (grassMaterial && mapRef && !isRemoved
+                    && document.visibilityState === 'visible'
+                    && mapRef.getZoom() >= 17.5
+                    && repaintTimerId === null) {
+                    repaintTimerId = setTimeout(() => {
+                        repaintTimerId = null;
+                        if (!isRemoved && mapRef) mapRef.triggerRepaint();
+                    }, 42);
                 }
             },
 
             onRemove: function () {
+                isRemoved = true;
+                if (foliageTimerId !== null) {
+                    if (typeof window.cancelIdleCallback === 'function') {
+                        window.cancelIdleCallback(foliageTimerId);
+                    } else {
+                        clearTimeout(foliageTimerId);
+                    }
+                    foliageTimerId = null;
+                }
+                if (repaintTimerId !== null) {
+                    clearTimeout(repaintTimerId);
+                    repaintTimerId = null;
+                }
+                if (hoveredBuildingId) {
+                    restoreHover(hoveredBuildingId);
+                    hoveredBuildingId = null;
+                }
                 if (renderer) {
                     renderer.dispose();
                     renderer = null;

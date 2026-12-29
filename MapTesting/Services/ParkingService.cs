@@ -1,7 +1,7 @@
 ﻿/* ============================================================================
  * [NOTE] Services/ParkingService.cs - Nghiệp vụ Bãi đỗ xe thông minh & xếp hạng Min-Heap
- * - Lưu trữ: Seed từ ICampusMapDataService.ParkingSeeds, ghi đè & lưu xuống
- *   wwwroot/data/parking-status.json (atomic write qua file .tmp).
+ * - Lưu trữ: Seed từ ICampusMapDataService.ParkingSeeds, lưu bền vững vào SQLite
+ *   (bảng ParkingLots; lần đầu tự import từ wwwroot/data/parking-status.json nếu có).
  * - 3 Cấu trúc dữ liệu nổi bật:
  *   1. Hash Table (_lotMap: Dictionary<string, ParkingLotState>): Tra cứu O(1) theo LotId.
  *   2. Queue FIFO (_recentLogs, tối đa 20 mục): Nhật ký xe vào/ra realtime (thread-safe).
@@ -17,7 +17,9 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using MapTesting.Algorithm;
+using MapTesting.Data;
 using MapTesting.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace MapTesting.Services;
 
@@ -30,7 +32,10 @@ public class ParkingService : IParkingService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private readonly string _statusFilePath;
+    private const string ParkingMigratedKey = "ParkingLotsMigrated";
+
+    private readonly string _legacyStatusFilePath;
+    private readonly IDbContextFactory<CampusDbContext> _dbFactory;
     private readonly ICampusMapDataService _mapDataService;
     private readonly IShortestPathAlgorithm _routing;
     private readonly ILogger<ParkingService> _logger;
@@ -48,15 +53,17 @@ public class ParkingService : IParkingService
 
     public ParkingService(
         IWebHostEnvironment env,
+        IDbContextFactory<CampusDbContext> dbFactory,
         ICampusMapDataService mapDataService,
         IShortestPathAlgorithm routing,
         ILogger<ParkingService> logger)
     {
+        _dbFactory = dbFactory;
         _mapDataService = mapDataService;
         _routing = routing;
         _logger = logger;
         var webRoot = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
-        _statusFilePath = Path.Combine(webRoot, "data", "parking-status.json");
+        _legacyStatusFilePath = Path.Combine(webRoot, "data", "parking-status.json");
     }
 
     public async Task<IReadOnlyList<ParkingLotState>> GetAllLotsAsync()
@@ -102,7 +109,7 @@ public class ParkingService : IParkingService
                 _lotMap![item.LotId] = item.Clone();
             }
 
-            await PersistToFileAsync();
+            await PersistToDatabaseAsync();
         }
         finally
         {
@@ -153,7 +160,7 @@ public class ParkingService : IParkingService
                 ));
             }
 
-            await PersistToFileAsync();
+            await PersistToDatabaseAsync();
         }
         finally
         {
@@ -439,34 +446,72 @@ public class ParkingService : IParkingService
             _logger.LogWarning(ex, "Không thể nạp danh sách bãi đỗ từ campus-smart-map.json");
         }
 
-        // 2. Ghi đè số liệu đã lưu từ parking-status.json nếu có
-        if (File.Exists(_statusFilePath))
+        // 2. Đọc số liệu đã lưu từ SQLite (hoặc import 1 lần từ parking-status.json cũ)
+        try
         {
-            try
+            await using var db = await _dbFactory.CreateDbContextAsync();
+            var isMigrated = await db.AppMetadata.AsNoTracking()
+                .AnyAsync(m => m.Key == ParkingMigratedKey);
+            var saved = await db.ParkingLots.AsNoTracking().ToListAsync();
+
+            if (saved.Count > 0 || isMigrated)
             {
-                var saved = JsonSerializer.Deserialize<List<ParkingLotState>>(
-                    await File.ReadAllTextAsync(_statusFilePath), JsonOptions) ?? new();
+                var savedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in saved)
                 {
                     if (_lotMap.ContainsKey(item.LotId))
                     {
                         _lotMap[item.LotId] = item;
+                        savedIds.Add(item.LotId);
                     }
                 }
+
+                // Nếu campus-smart-map.json có thêm bãi mới chưa có trong SQLite -> đồng bộ lưu
+                if (!isMigrated || _lotMap.Keys.Any(k => !savedIds.Contains(k)))
+                {
+                    await PersistToDatabaseAsync();
+                }
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogWarning(ex, "Không thể đọc file trạng thái bãi xe {FilePath}", _statusFilePath);
+                if (File.Exists(_legacyStatusFilePath))
+                {
+                    var legacySaved = JsonSerializer.Deserialize<List<ParkingLotState>>(
+                        await File.ReadAllTextAsync(_legacyStatusFilePath), JsonOptions) ?? new();
+                    foreach (var item in legacySaved)
+                    {
+                        if (_lotMap.ContainsKey(item.LotId))
+                        {
+                            _lotMap[item.LotId] = item;
+                        }
+                    }
+                }
+
+                await PersistToDatabaseAsync();
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không thể nạp trạng thái bãi xe từ SQLite");
         }
     }
 
-    private async Task PersistToFileAsync()
+    private async Task PersistToDatabaseAsync()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_statusFilePath)!);
-        var tmp = _statusFilePath + ".tmp";
-        var list = _lotMap!.Values.OrderBy(x => x.Name).ToList();
-        await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(list, JsonOptions));
-        File.Move(tmp, _statusFilePath, overwrite: true);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        await db.ParkingLots.ExecuteDeleteAsync();
+        var list = _lotMap!.Values.OrderBy(x => x.Name).Select(x => x.Clone()).ToList();
+        db.ParkingLots.AddRange(list);
+
+        var meta = await db.AppMetadata.FindAsync(ParkingMigratedKey);
+        if (meta is null)
+            db.AppMetadata.Add(new AppMetadataEntity { Key = ParkingMigratedKey, Value = "true", UpdatedAt = DateTimeOffset.Now });
+        else
+            meta.UpdatedAt = DateTimeOffset.Now;
+
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
     }
 }

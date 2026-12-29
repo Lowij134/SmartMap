@@ -1,22 +1,26 @@
 /* ============================================================================
  * [NOTE] Services/RoadStatusService.cs - Lưu trữ & đồng bộ trạng thái đường hỏng/đang sửa
- * - Đọc/ghi danh sách RoadStatusRecord tại wwwroot/data/road-statuses.json (atomic .tmp).
+ * - Đọc/ghi danh sách RoadStatusRecord trong SQLite (bảng RoadStatuses; lần đầu tự
+ *   import từ wwwroot/data/road-statuses.json nếu có).
  * - Chuẩn hóa StatusType hợp lệ ("maintenance" | "damaged" | "closed") và tự lọc bỏ
  *   bản ghi đã quá ExpiresAt khi khởi nạp lần đầu.
  * - Bắn sự kiện OnRoadStatusesChanged SAU khi nhả SemaphoreSlim để tránh deadlock.
  * ============================================================================ */
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using MapTesting.Data;
 using MapTesting.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace MapTesting.Services;
 
 /// <summary>
-/// Lưu trạng thái đường hỏng / đang sửa vào wwwroot/data/road-statuses.json
+/// Lưu trạng thái đường hỏng / đang sửa vào SQLite (bảng RoadStatuses)
 /// và thông báo cho các trang đang mở khi Quản trị viên lưu thay đổi.
 /// </summary>
 public class RoadStatusService : IRoadStatusService
 {
+    private const string RoadStatusesMigratedKey = "RoadStatusesMigrated";
     private static readonly string[] ValidTypes = { "maintenance", "damaged", "closed" };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -26,17 +30,25 @@ public class RoadStatusService : IRoadStatusService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private readonly string _filePath;
+    private readonly string _legacyFilePath;
+    private readonly IDbContextFactory<CampusDbContext> _dbFactory;
     private readonly ILogger<RoadStatusService> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private List<RoadStatusRecord>? _cache;
 
     public event Action? OnRoadStatusesChanged;
 
-    public RoadStatusService(IWebHostEnvironment env, ILogger<RoadStatusService> logger)
+    public RoadStatusService(
+        IWebHostEnvironment env,
+        IDbContextFactory<CampusDbContext> dbFactory,
+        ILogger<RoadStatusService> logger)
     {
+        _dbFactory = dbFactory;
         _logger = logger;
-        _filePath = Path.Combine(env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot"), "data", "road-statuses.json");
+        _legacyFilePath = Path.Combine(
+            env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot"),
+            "data",
+            "road-statuses.json");
     }
 
     public async Task<IReadOnlyList<RoadStatusRecord>> GetBlockedRoadsAsync()
@@ -75,12 +87,7 @@ public class RoadStatusService : IRoadStatusService
             }
 
             var list = normalized.Values.OrderBy(x => x.RoadId, StringComparer.OrdinalIgnoreCase).ToList();
-
-            Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
-            var tmpPath = _filePath + ".tmp";
-            await File.WriteAllTextAsync(tmpPath, JsonSerializer.Serialize(list, JsonOptions));
-            File.Move(tmpPath, _filePath, overwrite: true);
-
+            await PersistListAsync(list);
             _cache = list;
         }
         finally
@@ -98,28 +105,62 @@ public class RoadStatusService : IRoadStatusService
 
         try
         {
-            if (File.Exists(_filePath))
-            {
-                var json = await File.ReadAllTextAsync(_filePath);
-                var loaded = JsonSerializer.Deserialize<List<RoadStatusRecord>>(json, JsonOptions) ?? new();
-                var now = DateTimeOffset.Now;
-                var active = loaded.Where(r => !r.ExpiresAt.HasValue || r.ExpiresAt.Value > now).ToList();
-                _cache = active;
+            await using var db = await _dbFactory.CreateDbContextAsync();
+            var isMigrated = await db.AppMetadata.AsNoTracking()
+                .AnyAsync(m => m.Key == RoadStatusesMigratedKey);
+            var rows = await db.RoadStatuses.AsNoTracking().ToListAsync();
+            var now = DateTimeOffset.Now;
 
-                if (active.Count != loaded.Count)
-                {
-                    var tmpPath = _filePath + ".tmp";
-                    await File.WriteAllTextAsync(tmpPath, JsonSerializer.Serialize(active, JsonOptions));
-                    File.Move(tmpPath, _filePath, overwrite: true);
-                }
+            if (!isMigrated && rows.Count == 0 && File.Exists(_legacyFilePath))
+            {
+                var json = await File.ReadAllTextAsync(_legacyFilePath);
+                var loaded = JsonSerializer.Deserialize<List<RoadStatusRecord>>(json, JsonOptions) ?? new();
+                var active = loaded
+                    .Where(r => !string.IsNullOrWhiteSpace(r.RoadId) && (!r.ExpiresAt.HasValue || r.ExpiresAt.Value > now))
+                    .OrderBy(r => r.RoadId, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                await PersistListAsync(active);
+                _cache = active;
                 return;
             }
+
+            var activeDb = rows
+                .Where(r => !r.ExpiresAt.HasValue || r.ExpiresAt.Value > now)
+                .OrderBy(r => r.RoadId, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (!isMigrated || activeDb.Count != rows.Count)
+            {
+                await PersistListAsync(activeDb);
+            }
+
+            _cache = activeDb;
+            return;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Không thể đọc file trạng thái đường {FilePath}", _filePath);
+            _logger.LogWarning(ex, "Không thể đọc trạng thái đường từ SQLite");
         }
 
         _cache = new List<RoadStatusRecord>();
+    }
+
+    private async Task PersistListAsync(List<RoadStatusRecord> list)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        await db.RoadStatuses.ExecuteDeleteAsync();
+        db.RoadStatuses.AddRange(list.Select(r => r.Clone()));
+
+        var meta = await db.AppMetadata.FindAsync(RoadStatusesMigratedKey);
+        if (meta is null)
+            db.AppMetadata.Add(new AppMetadataEntity { Key = RoadStatusesMigratedKey, Value = "true", UpdatedAt = DateTimeOffset.Now });
+        else
+            meta.UpdatedAt = DateTimeOffset.Now;
+
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
     }
 }

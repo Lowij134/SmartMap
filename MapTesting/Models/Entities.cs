@@ -1,6 +1,6 @@
 ﻿/* ============================================================================
  * [NOTE] Models/Entities.cs - Các thực thể dữ liệu tòa nhà, khoa/đơn vị và phòng học
- * - Dùng chung cho cả CampusDbContext (SQL Server) và CampusDirectory (directory.json).
+ * - Dùng chung cho CampusDbContext (SQLite) và CampusDirectory.
  * - BuildingInfo: Thông tin tòa nhà (FeatureId khớp GeoJSON id, Floors, Name, Code,
  *   Unit, ImageUrl, Description, UpdatedAt, danh sách Departments & Rooms).
  * - BuildingDepartment: Khoa/đơn vị trực thuộc (DepartmentName, SubjectGroup, OfficeLocation).
@@ -9,6 +9,7 @@
  * ============================================================================ */
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 
 namespace MapTesting.Models
@@ -60,6 +61,7 @@ namespace MapTesting.Models
         [MaxLength(100)]
         public string? OfficeLocation { get; set; } // VD: "Tầng 2 - E4-201"
 
+        [JsonIgnore]
         [ForeignKey(nameof(FeatureId))]
         public BuildingInfo? Building { get; set; }
     }
@@ -88,6 +90,7 @@ namespace MapTesting.Models
 
         public int? Capacity { get; set; } // Sức chứa (số chỗ ngồi)
 
+        [JsonIgnore]
         [ForeignKey(nameof(FeatureId))]
         public BuildingInfo? Building { get; set; }
     }

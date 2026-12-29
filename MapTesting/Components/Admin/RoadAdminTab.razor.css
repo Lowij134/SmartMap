@@ -19,8 +19,8 @@
 }
 
 .roads-sidebar {
-    width: 400px;
-    min-width: 340px;
+    width: 420px;
+    min-width: 350px;
     padding: 16px;
 }
 
@@ -33,18 +33,23 @@
     gap: 4px;
 }
 
+.segmented-tabs.segmented-tabs-3 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
 .segmented-tab {
     border: none;
     background: transparent;
     color: var(--text-secondary, #3D5670);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
-    padding: 7px 8px;
+    padding: 7px 6px;
     border-radius: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
+    white-space: nowrap;
 }
 
 .segmented-tab.active {
@@ -53,12 +58,21 @@
     box-shadow: 0 2px 8px rgba(0, 58, 99, 0.1);
 }
 
+.segmented-tab.active.active-schedule {
+    color: #6D28D9;
+}
+
 .tab-count {
     font-size: 11px;
     background: #D6E6F4;
     color: var(--text-secondary, #3D5670);
     padding: 1px 7px;
     border-radius: 999px;
+}
+
+.tab-count.tab-count-live {
+    background: #DCFCE7;
+    color: #166534;
 }
 
 .road-list {
@@ -81,6 +95,24 @@
     background: var(--brand-red-soft, #FEF2F2);
     border-color: var(--brand-red-border, #FECACA);
     border-left: 3px solid var(--brand-red, #E01A24);
+}
+
+.road-card.scheduled-live {
+    background: #F5F3FF;
+    border-color: #DDD6FE;
+    border-left: 3px solid #7C3AED;
+}
+
+.road-schedule-pill {
+    font-size: 10.5px;
+    color: #5B21B6;
+    background: #EDE9FE;
+    border: 1px solid #C4B5FD;
+    border-radius: 8px;
+    padding: 2px 7px;
+    display: inline-block;
+    max-width: 100%;
+    white-space: normal;
 }
 
 .road-name {
@@ -108,6 +140,35 @@
     box-shadow: 0 8px 22px rgba(185, 19, 28, 0.32);
     max-width: calc(100% - 24px);
     pointer-events: none;
+    text-align: center;
+}
+
+.map-pick-banner.banner-schedule-pick {
+    background: rgba(91, 33, 182, 0.95);
+    box-shadow: 0 8px 22px rgba(91, 33, 182, 0.34);
+}
+
+.map-pick-banner.banner-schedule-sim {
+    background: rgba(180, 83, 9, 0.95);
+    box-shadow: 0 8px 22px rgba(180, 83, 9, 0.32);
+}
+
+.map-pick-banner.banner-schedule-preview {
+    background: rgba(3, 105, 161, 0.95);
+    box-shadow: 0 8px 22px rgba(3, 105, 161, 0.32);
+}
+
+.legend-badge-sched {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 18px;
+    border-radius: 999px;
+    background: #6D28D9;
+    color: #FFFFFF;
+    font-size: 10px;
+    flex-shrink: 0;
 }
 
 .map-legend {

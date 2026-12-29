@@ -1,13 +1,13 @@
 @* ============================================================================
  * [NOTE] Components/Admin/RoadAdminTab.razor - Tab Quản trị Tuyến đường & Sự cố chặn đường
- * - Hoạt động theo cơ chế bản nháp (Draft): mọi thao tác đánh dấu/sửa lý do/TTL chỉ lưu
- *   vào `draftBlockedRoads` và preview lên bản đồ; người dùng chỉ thấy khi bấm "Lưu thay đổi".
+ * - Hỗ trợ 2 cơ chế chặn đường:
+ *   1. Chặn ngay (thủ công, cơ chế bản nháp Draft): đánh dấu/sửa lý do/TTL trong `draftBlockedRoads`,
+ *      lưu để đồng bộ `RoadStatusService` (road-statuses.json) & `RoadTtlLeaseService`.
+ *   2. Hẹn giờ chặn đường (tab "⏰ Hẹn giờ" dùng `<RoadSchedulePanel />`): tạo lịch tự động chặn
+ *      nhiều tuyến đường theo giờ hàng ngày, hàng tuần (VD: sáng Thứ Hai chào cờ) hoặc một lần,
+ *      hỗ trợ chọn tuyến trực tiếp trên bản đồ và mô phỏng kiểm tra theo khung giờ.
  * - Bật `campusMapLibre.setRoadPickMode(true)` để Admin bấm trực tiếp lên đoạn đường
  *   trên bản đồ (`[JSInvokable] OnRoadClicked`).
- * - Hỗ trợ preset lý do cấm đường (Thi công, Ngập úng, Sự kiện, Cao điểm), bộ chọn thời hạn
- *   hiệu lực `<RoadTtlPicker />` và preset lưu ý giờ cao điểm (PeakNote).
- * - Khi lưu: đồng bộ đồng thời `RoadStatusService` (road-statuses.json) và `RoadTtlLeaseService`
- *   (road-ttl-leases.json) rồi bắn sự kiện cập nhật realtime sang trang bản đồ người dùng.
  * ============================================================================ *@
 @using MapTesting.Algorithm
 @using MapTesting.Models
@@ -15,6 +15,7 @@
 @inject IJSRuntime JS
 @inject ICampusMapDataService MapDataService
 @inject IRoadStatusService RoadStatusService
+@inject IRoadScheduleService RoadScheduleService
 @inject IShortestPathAlgorithm ShortestPathAlgorithm
 @inject RoadTtlLeaseService LeaseService
 @implements IAsyncDisposable
@@ -22,21 +23,36 @@
 <!-- ==================== THANH TÁC VỤ TAB TUYẾN ĐƯỜNG ==================== -->
 <div class="admin-subbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div class="admin-subtitle">
-        Đánh dấu các đoạn đường hỏng hoặc đang sửa chữa — lưu để tự động cập nhật bản đồ và thuật toán tìm đường
+        Đánh dấu các đoạn đường hỏng/sửa ngay lập tức hoặc hẹn giờ tự động chặn đường định kỳ (buổi sáng, sáng Thứ Hai chào cờ...)
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
-        <button type="button"
-                class="btn btn-soft-danger admin-pill-btn fw-semibold"
-                @onclick="ClearAllDraftBlocksAsync"
-                disabled="@(draftBlockedRoads.Count == 0 || isBusy)">
-            Mở tất cả
-        </button>
-        <button type="button"
-                class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
-                @onclick="SaveChangesAsync"
-                disabled="@(!hasUnsavedChanges || isBusy)">
-            💾 Lưu thay đổi
-        </button>
+        @if (sidebarTab == "schedule")
+        {
+            @if (editingSchedule is null)
+            {
+                <button type="button"
+                        class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+                        @onclick="StartCreateCustomScheduleAsync"
+                        disabled="@isBusy">
+                    ⏰ Tạo lịch hẹn mới
+                </button>
+            }
+        }
+        else
+        {
+            <button type="button"
+                    class="btn btn-soft-danger admin-pill-btn fw-semibold"
+                    @onclick="ClearAllDraftBlocksAsync"
+                    disabled="@(draftBlockedRoads.Count == 0 || isBusy)">
+                Mở tất cả
+            </button>
+            <button type="button"
+                    class="btn btn-primary admin-pill-btn fw-semibold shadow-sm"
+                    @onclick="SaveChangesAsync"
+                    disabled="@(!hasUnsavedChanges || isBusy)">
+                💾 Lưu thay đổi
+            </button>
+        }
     </div>
 </div>
 
@@ -51,7 +67,7 @@
 @if (hasUnsavedChanges)
 {
     <div class="unsaved-bar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <span>⚠ Bạn có thay đổi chưa lưu. Người dùng chỉ thấy cập nhật sau khi bạn bấm <strong>Lưu thay đổi</strong>.</span>
+        <span>⚠ Bạn có thay đổi chặn thủ công chưa lưu. Người dùng chỉ thấy cập nhật sau khi bạn bấm <strong>Lưu thay đổi</strong>.</span>
         <div class="d-flex gap-2">
             <button type="button" class="btn btn-sm btn-warning rounded-pill px-3 fw-semibold" @onclick="SaveChangesAsync" disabled="@isBusy">Lưu ngay</button>
             <button type="button" class="btn btn-sm btn-light border rounded-pill px-3" @onclick="DiscardChangesAsync" disabled="@isBusy">Hủy thay đổi</button>
@@ -60,135 +76,172 @@
 }
 
 <div class="roads-workspace d-flex gap-3">
-    <!-- ==================== DANH SÁCH ĐƯỜNG ==================== -->
+    <!-- ==================== SIDEBAR DANH SÁCH ĐƯỜNG & LỊCH HẸN ==================== -->
     <aside class="admin-card roads-sidebar d-flex flex-column gap-2">
-        <div class="segmented-tabs">
-            <button type="button" class="segmented-tab @(!showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = false">
+        <div class="segmented-tabs segmented-tabs-3">
+            <button type="button" class="segmented-tab @(sidebarTab == "all" ? "active" : "")" @onclick='() => SwitchSidebarTabAsync("all")'>
                 Tất cả <span class="tab-count">@graphEdges.Count</span>
             </button>
-            <button type="button" class="segmented-tab @(showOnlyBlocked ? "active" : "")" @onclick="() => showOnlyBlocked = true">
-                Đang hỏng / sửa <span class="tab-count">@draftBlockedRoads.Count</span>
+            <button type="button" class="segmented-tab @(sidebarTab == "blocked" ? "active" : "")" @onclick='() => SwitchSidebarTabAsync("blocked")'>
+                Chặn ngay <span class="tab-count">@draftBlockedRoads.Count</span>
+            </button>
+            <button type="button" class="segmented-tab @(sidebarTab == "schedule" ? "active active-schedule" : "")" @onclick='() => SwitchSidebarTabAsync("schedule")'>
+                ⏰ Hẹn giờ <span class="tab-count @(ActiveScheduleCountNow > 0 ? "tab-count-live" : "")">@schedules.Count</span>
             </button>
         </div>
 
-        <div class="search-box">
-            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="7"></circle>
-                <path d="m20 20-3.5-3.5"></path>
-            </svg>
-            <input class="search-input" placeholder="Tìm tên đường, mã, lý do..." @bind="searchKeyword" @bind:event="oninput" />
-            @if (!string.IsNullOrWhiteSpace(searchKeyword))
-            {
-                <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchKeyword = ""'>✕</button>
-            }
-        </div>
+        @if (sidebarTab == "schedule")
+        {
+            <RoadSchedulePanel Schedules="@schedules"
+                               GraphEdges="@graphEdges"
+                               EditingSchedule="@editingSchedule"
+                               IsEditingExisting="@isEditingExistingSchedule"
+                               PreviewScheduleId="@previewScheduleId"
+                               SimulatedTime="@simulatedTime"
+                               SimulatedActiveRoadCount="@simulatedActiveBlocks.Count"
+                               ValidationError="@scheduleValidationError"
+                               IsBusy="@isBusy"
+                               OnCreateCustom="StartCreateCustomScheduleAsync"
+                               OnCreateFlagRaisingTemplate="StartFlagRaisingTemplateAsync"
+                               OnCreateMorningTemplate="StartMorningTemplateAsync"
+                               OnEditSchedule="StartEditScheduleAsync"
+                               OnSaveEdit="SaveEditingScheduleAsync"
+                               OnCancelEdit="CancelEditingScheduleAsync"
+                               OnEditingChanged="SyncMapAsync"
+                               OnDeleteSchedule="DeleteScheduleAsync"
+                               OnToggleEnabled="ToggleScheduleEnabledAsync"
+                               OnPreviewSchedule="SetPreviewScheduleAsync"
+                               OnSimulatedTimeChanged="SetSimulatedTimeAsync"
+                               OnFlyToRoad="FlyToRoadAsync" />
+        }
+        else
+        {
+            <div class="search-box">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input class="search-input" placeholder="Tìm tên đường, mã, lý do..." @bind="searchKeyword" @bind:event="oninput" />
+                @if (!string.IsNullOrWhiteSpace(searchKeyword))
+                {
+                    <button type="button" class="search-clear" title="Xóa từ khóa" @onclick='() => searchKeyword = ""'>✕</button>
+                }
+            </div>
 
-        <div class="road-list custom-scroll flex-grow-1">
-            @{
-                var filteredEdges = FilteredEdges.ToList();
-            }
-            @foreach (var edge in filteredEdges)
-            {
-                var isBlocked = draftBlockedRoads.TryGetValue(edge.Id, out var draft);
-                <div class="road-card @(isBlocked ? "blocked" : "")">
-                    <div class="d-flex justify-content-between align-items-start gap-2">
-                        <div class="text-truncate">
-                            <div class="road-name text-truncate">@edge.Name</div>
-                            <div class="road-meta">@edge.Id • @edge.Weight m • @GetRoadAccessBadge(edge)</div>
-                        </div>
-                        <div class="d-flex gap-1 flex-shrink-0">
-                            <button type="button" class="btn btn-light border btn-xs rounded-pill" title="Xem trên bản đồ"
-                                    @onclick="() => FlyToRoadAsync(edge.Id)">
-                                📍
-                            </button>
-                            <button type="button"
-                                    class="btn btn-xs rounded-pill px-3 @(isBlocked ? "btn-light border" : "btn-soft-danger")"
-                                    @onclick="() => ToggleRoadAsync(edge.Id)">
-                                @(isBlocked ? "Mở lại" : "Đánh dấu")
-                            </button>
-                        </div>
-                    </div>
-
-                    @if (isBlocked && draft is not null)
-                    {
-                        <div class="road-editor mt-2">
-                            <select class="form-select modern-input mb-2"
-                                    @bind="draft.StatusType"
-                                    @bind:after="OnDraftMetadataChangedAsync">
-                                <option value="maintenance">🚧 Đang sửa chữa</option>
-                                <option value="damaged">⚠️ Đường hỏng</option>
-                                <option value="closed">⛔ Tạm cấm đường</option>
-                            </select>
-
-                            <input class="form-control modern-input"
-                                   placeholder="Ghi chú lý do (VD: Đào cống, sạt lở mặt đường...)"
-                                   @bind="draft.Reason"
-                                   @bind:event="onchange"
-                                   @bind:after="OnDraftMetadataChangedAsync" />
-
-                            <div class="d-flex flex-wrap gap-1 mt-2" role="group" aria-label="Preset lý do cấm đường">
-                                @foreach (var preset in ClosureReasonPresets)
+            <div class="road-list custom-scroll flex-grow-1">
+                @{
+                    var filteredEdges = FilteredEdges.ToList();
+                }
+                @foreach (var edge in filteredEdges)
+                {
+                    var isBlocked = draftBlockedRoads.TryGetValue(edge.Id, out var draft);
+                    var hasActiveSchedule = activeScheduledByRoad.TryGetValue(edge.Id, out var activeSched);
+                    <div class="road-card @(isBlocked ? "blocked" : (hasActiveSchedule ? "scheduled-live" : ""))">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="text-truncate">
+                                <div class="road-name text-truncate">@edge.Name</div>
+                                <div class="road-meta">@edge.Id • @edge.Weight m • @GetRoadAccessBadge(edge)</div>
+                                @if (hasActiveSchedule && activeSched is not null)
                                 {
-                                    var isSelectedPreset = string.Equals(draft.Reason, preset.ReasonText, StringComparison.Ordinal);
-                                    <button type="button"
-                                            class="btn btn-xs rounded-pill @(isSelectedPreset ? "btn-primary fw-semibold" : "btn-light border")"
-                                            title="@preset.ReasonText"
-                                            @onclick="() => ApplyClosurePresetAsync(draft, preset)">
-                                        @preset.Icon @preset.Label
-                                    </button>
+                                    <div class="road-schedule-pill mt-1">
+                                        ⏰ Đang chặn theo lịch: <strong>@activeSched.ScheduleName</strong> (@activeSched.ScheduleWindowLabel)
+                                    </div>
                                 }
                             </div>
-
-                            <RoadTtlPicker Selected="@GetRoadTtl(draft.RoadId)"
-                                           SelectedChanged="p => SetRoadTtl(draft.RoadId, p)" />
-
-                            <div class="mt-2 pt-2 border-top">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <span class="small fw-semibold text-secondary">Mẫu lưu ý giờ cao điểm</span>
-                                    @if (!string.IsNullOrWhiteSpace(GetPeakNote(draft.RoadId)))
-                                    {
-                                        <button type="button"
-                                                class="btn btn-link btn-xs p-0 text-decoration-none text-muted"
-                                                @onclick="() => ClearPeakNoteAsync(draft.RoadId)">
-                                            Xóa lưu ý
-                                        </button>
-                                    }
-                                </div>
-                                <div class="d-flex flex-wrap gap-1 mb-1.5" role="group" aria-label="Mẫu lưu ý giờ cao điểm">
-                                    @foreach (var notePreset in PeakHourNotePresets)
-                                    {
-                                        var activeNote = string.Equals(GetPeakNote(draft.RoadId), notePreset.Text, StringComparison.Ordinal);
-                                        <button type="button"
-                                                class="btn btn-xs rounded-pill @(activeNote ? "btn-warning text-dark fw-semibold" : "btn-light border")"
-                                                title="@notePreset.Text"
-                                                @onclick="() => ApplyPeakHourPresetAsync(draft.RoadId, notePreset.Text)">
-                                            @notePreset.Icon @notePreset.Label
-                                        </button>
-                                    }
-                                </div>
-                                <input class="form-control modern-input"
-                                       placeholder="Lưu ý giờ cao điểm (chọn mẫu hoặc tự nhập)..."
-                                       value="@GetPeakNote(draft.RoadId)"
-                                       @onchange="e => SetPeakNoteAsync(draft.RoadId, e.Value?.ToString())" />
+                            <div class="d-flex gap-1 flex-shrink-0">
+                                <button type="button" class="btn btn-light border btn-xs rounded-pill" title="Xem trên bản đồ"
+                                        @onclick="() => FlyToRoadAsync(edge.Id)">
+                                    📍
+                                </button>
+                                <button type="button"
+                                        class="btn btn-xs rounded-pill px-3 @(isBlocked ? "btn-light border" : "btn-soft-danger")"
+                                        @onclick="() => ToggleRoadAsync(edge.Id)">
+                                    @(isBlocked ? "Mở lại" : "Đánh dấu")
+                                </button>
                             </div>
                         </div>
-                    }
-                </div>
-            }
 
-            @if (filteredEdges.Count == 0)
-            {
-                <div class="text-center text-muted small py-4">Không có đoạn đường phù hợp.</div>
-            }
-        </div>
+                        @if (isBlocked && draft is not null)
+                        {
+                            <div class="road-editor mt-2">
+                                <select class="form-select modern-input mb-2"
+                                        @bind="draft.StatusType"
+                                        @bind:after="OnDraftMetadataChangedAsync">
+                                    <option value="maintenance">🚧 Đang sửa chữa</option>
+                                    <option value="damaged">⚠️ Đường hỏng</option>
+                                    <option value="closed">⛔ Tạm cấm đường</option>
+                                </select>
+
+                                <input class="form-control modern-input"
+                                       placeholder="Ghi chú lý do (VD: Đào cống, sạt lở mặt đường...)"
+                                       @bind="draft.Reason"
+                                       @bind:event="onchange"
+                                       @bind:after="OnDraftMetadataChangedAsync" />
+
+                                <div class="d-flex flex-wrap gap-1 mt-2" role="group" aria-label="Preset lý do cấm đường">
+                                    @foreach (var preset in ClosureReasonPresets)
+                                    {
+                                        var isSelectedPreset = string.Equals(draft.Reason, preset.ReasonText, StringComparison.Ordinal);
+                                        <button type="button"
+                                                class="btn btn-xs rounded-pill @(isSelectedPreset ? "btn-primary fw-semibold" : "btn-light border")"
+                                                title="@preset.ReasonText"
+                                                @onclick="() => ApplyClosurePresetAsync(draft, preset)">
+                                            @preset.Icon @preset.Label
+                                        </button>
+                                    }
+                                </div>
+
+                                <RoadTtlPicker Selected="@GetRoadTtl(draft.RoadId)"
+                                               SelectedChanged="p => SetRoadTtl(draft.RoadId, p)" />
+
+                                <div class="mt-2 pt-2 border-top">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <span class="small fw-semibold text-secondary">Mẫu lưu ý giờ cao điểm</span>
+                                        @if (!string.IsNullOrWhiteSpace(GetPeakNote(draft.RoadId)))
+                                        {
+                                            <button type="button"
+                                                    class="btn btn-link btn-xs p-0 text-decoration-none text-muted"
+                                                    @onclick="() => ClearPeakNoteAsync(draft.RoadId)">
+                                                Xóa lưu ý
+                                            </button>
+                                        }
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-1 mb-1.5" role="group" aria-label="Mẫu lưu ý giờ cao điểm">
+                                        @foreach (var notePreset in PeakHourNotePresets)
+                                        {
+                                            var activeNote = string.Equals(GetPeakNote(draft.RoadId), notePreset.Text, StringComparison.Ordinal);
+                                            <button type="button"
+                                                    class="btn btn-xs rounded-pill @(activeNote ? "btn-warning text-dark fw-semibold" : "btn-light border")"
+                                                    title="@notePreset.Text"
+                                                    @onclick="() => ApplyPeakHourPresetAsync(draft.RoadId, notePreset.Text)">
+                                                @notePreset.Icon @notePreset.Label
+                                            </button>
+                                        }
+                                    </div>
+                                    <input class="form-control modern-input"
+                                           placeholder="Lưu ý giờ cao điểm (chọn mẫu hoặc tự nhập)..."
+                                           value="@GetPeakNote(draft.RoadId)"
+                                           @onchange="e => SetPeakNoteAsync(draft.RoadId, e.Value?.ToString())" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (filteredEdges.Count == 0)
+                {
+                    <div class="text-center text-muted small py-4">Không có đoạn đường phù hợp.</div>
+                }
+            </div>
+        }
     </aside>
 
     <!-- ==================== BẢN ĐỒ ==================== -->
     <main class="campus-map-wrap position-relative flex-grow-1">
         <div id="maplibre-admin-roads" class="w-100 h-100"></div>
 
-        <div class="map-pick-banner">
-            🚧 Bấm trực tiếp vào đoạn đường trên bản đồ để đánh dấu hỏng / sửa hoặc mở lại
+        <div class="map-pick-banner @GetMapBannerClass()">
+            @GetMapBannerText()
         </div>
 
         <div class="map-controls-stack">
@@ -208,7 +261,8 @@
 
         <div class="map-legend">
             <div class="legend-item"><span class="legend-line legend-normal"></span> Đường bình thường</div>
-            <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường hỏng / đang sửa</div>
+            <div class="legend-item"><span class="legend-line legend-blocked"></span> Đường đang chặn (thủ công / lịch hẹn)</div>
+            <div class="legend-item"><span class="legend-badge-sched">⏰</span> Chặn tự động theo lịch hẹn</div>
         </div>
     </main>
 </div>
@@ -240,8 +294,18 @@
     private readonly Dictionary<string, string> draftPeakNotes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, OpsTtlPreset> draftTtlPresets = new(StringComparer.OrdinalIgnoreCase);
 
+    // Trạng thái lịch hẹn giờ chặn đường
+    private List<RoadBlockSchedule> schedules = new();
+    private readonly Dictionary<string, RoadStatusRecord> activeScheduledByRoad = new(StringComparer.OrdinalIgnoreCase);
+    private RoadBlockSchedule? editingSchedule;
+    private bool isEditingExistingSchedule;
+    private string? previewScheduleId;
+    private DateTime? simulatedTime;
+    private List<RoadStatusRecord> simulatedActiveBlocks = new();
+    private string? scheduleValidationError;
+
     private string searchKeyword = "";
-    private bool showOnlyBlocked;
+    private string sidebarTab = "all"; // "all" | "blocked" | "schedule"
     private bool hasUnsavedChanges;
     private bool isBusy;
     private bool isDisposed;
@@ -249,8 +313,10 @@
     private string? statusMessage;
     private bool isError;
 
+    private int ActiveScheduleCountNow => schedules.Count(s => s.IsActiveAt(DateTime.Now));
+
     private IEnumerable<GraphEdgeDto> FilteredEdges => graphEdges
-        .Where(e => !showOnlyBlocked || draftBlockedRoads.ContainsKey(e.Id))
+        .Where(e => sidebarTab != "blocked" || draftBlockedRoads.ContainsKey(e.Id))
         .Where(e => string.IsNullOrWhiteSpace(searchKeyword)
             || e.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
             || e.Id.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase)
@@ -262,8 +328,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        RoadScheduleService.OnSchedulesChanged += HandleSchedulesChanged;
         await LoadGraphAsync();
         await ReloadDraftFromServiceAsync();
+        await ReloadSchedulesAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -308,6 +376,92 @@
                 ?? (r.ExpiresAt.HasValue ? OpsTtlPreset.Hours2 : OpsTtlPreset.Indefinite);
         }
         hasUnsavedChanges = false;
+    }
+
+    private async Task ReloadSchedulesAsync()
+    {
+        schedules = (await RoadScheduleService.GetSchedulesAsync()).ToList();
+
+        var activeNow = await RoadScheduleService.GetActiveScheduledBlocksAsync();
+        activeScheduledByRoad.Clear();
+        foreach (var rec in activeNow)
+        {
+            activeScheduledByRoad[rec.RoadId] = rec;
+        }
+
+        if (simulatedTime.HasValue)
+        {
+            simulatedActiveBlocks = (await RoadScheduleService.GetActiveScheduledBlocksAsync(simulatedTime.Value)).ToList();
+        }
+        else
+        {
+            simulatedActiveBlocks.Clear();
+        }
+    }
+
+    private void HandleSchedulesChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            try
+            {
+                await ReloadSchedulesAsync();
+                await SyncMapAsync();
+                StateHasChanged();
+            }
+            catch (JSDisconnectedException) { }
+            catch (TaskCanceledException) { }
+        });
+    }
+
+    private async Task SwitchSidebarTabAsync(string tab)
+    {
+        sidebarTab = tab;
+        if (tab != "schedule")
+        {
+            editingSchedule = null;
+            previewScheduleId = null;
+            simulatedTime = null;
+            simulatedActiveBlocks.Clear();
+            scheduleValidationError = null;
+        }
+        await SyncMapAsync();
+    }
+
+    private string GetMapBannerClass()
+    {
+        if (sidebarTab == "schedule" && editingSchedule is not null) return "banner-schedule-pick";
+        if (sidebarTab == "schedule" && simulatedTime.HasValue) return "banner-schedule-sim";
+        if (sidebarTab == "schedule" && !string.IsNullOrEmpty(previewScheduleId)) return "banner-schedule-preview";
+        return string.Empty;
+    }
+
+    private string GetMapBannerText()
+    {
+        if (sidebarTab == "schedule" && editingSchedule is not null)
+        {
+            var title = string.IsNullOrWhiteSpace(editingSchedule.Name) ? "lịch hẹn mới" : $"\"{editingSchedule.Name}\"";
+            return $"⏰ Đang chọn tuyến cho {title} ({editingSchedule.RoadIds.Count} đoạn) — bấm trực tiếp lên đường trên bản đồ để thêm hoặc bỏ chọn";
+        }
+
+        if (sidebarTab == "schedule" && simulatedTime.HasValue)
+        {
+            var dt = simulatedTime.Value;
+            return $"🕒 Mô phỏng lúc {RoadBlockSchedule.GetDayLongName(dt.DayOfWeek)} {dt:dd/MM} {dt:HH:mm} — {simulatedActiveBlocks.Count} đoạn đường sẽ tự động bị chặn";
+        }
+
+        if (sidebarTab == "schedule" && !string.IsNullOrEmpty(previewScheduleId))
+        {
+            var preview = schedules.FirstOrDefault(s => string.Equals(s.Id, previewScheduleId, StringComparison.OrdinalIgnoreCase));
+            if (preview is not null)
+                return $"👀 Đang xem trước lịch \"{preview.Name}\" ({preview.GetScheduleSummary()}) — bấm vào đường trên bản đồ để tạo lịch mới";
+        }
+
+        if (sidebarTab == "schedule")
+            return "⏰ Bấm trực tiếp lên đoạn đường trên bản đồ để tạo lịch hẹn mới, hoặc chọn mẫu nhanh bên trái";
+
+        return "🚧 Bấm trực tiếp vào đoạn đường trên bản đồ để đánh dấu hỏng / sửa hoặc mở lại";
     }
 
     private OpsTtlPreset GetRoadTtl(string roadId)
@@ -358,13 +512,97 @@
     {
         try
         {
-            var payload = draftBlockedRoads.Values
-                .Select(r =>
+            BlockedRoadMapPayload[] payload;
+
+            if (sidebarTab == "schedule" && editingSchedule is not null)
+            {
+                var windowLabel = editingSchedule.GetTimeRangeLabel();
+                var scheduleName = string.IsNullOrWhiteSpace(editingSchedule.Name) ? "Lịch hẹn mới" : editingSchedule.Name.Trim();
+                var reasonText = !string.IsNullOrWhiteSpace(editingSchedule.Reason)
+                    ? editingSchedule.Reason.Trim()
+                    : scheduleName;
+                var statusLabel = editingSchedule.GetStatusLabel();
+
+                payload = editingSchedule.RoadIds
+                    .Select(id => new BlockedRoadMapPayload(
+                        id,
+                        editingSchedule.StatusType,
+                        statusLabel,
+                        reasonText,
+                        IsScheduled: true,
+                        ScheduleWindow: windowLabel,
+                        ScheduleName: scheduleName))
+                    .ToArray();
+            }
+            else if (sidebarTab == "schedule" && simulatedTime.HasValue)
+            {
+                payload = simulatedActiveBlocks
+                    .Select(r => new BlockedRoadMapPayload(
+                        r.RoadId,
+                        r.StatusType,
+                        r.GetStatusLabel(),
+                        r.GetCombinedReason(),
+                        IsScheduled: true,
+                        ScheduleWindow: r.ScheduleWindowLabel,
+                        ScheduleName: r.ScheduleName))
+                    .ToArray();
+            }
+            else if (sidebarTab == "schedule" && !string.IsNullOrEmpty(previewScheduleId))
+            {
+                var preview = schedules.FirstOrDefault(s => string.Equals(s.Id, previewScheduleId, StringComparison.OrdinalIgnoreCase));
+                if (preview is not null)
+                {
+                    var windowLabel = preview.GetTimeRangeLabel();
+                    var reasonText = !string.IsNullOrWhiteSpace(preview.Reason) ? preview.Reason.Trim() : preview.Name;
+                    payload = preview.RoadIds
+                        .Select(id => new BlockedRoadMapPayload(
+                            id,
+                            preview.StatusType,
+                            preview.GetStatusLabel(),
+                            reasonText,
+                            IsScheduled: true,
+                            ScheduleWindow: windowLabel,
+                            ScheduleName: preview.Name))
+                        .ToArray();
+                }
+                else
+                {
+                    payload = Array.Empty<BlockedRoadMapPayload>();
+                }
+            }
+            else
+            {
+                // Hiển thị đường chặn thủ công (draft) kết hợp các đoạn đang bị chặn bởi lịch hẹn thực tế
+                var combined = new Dictionary<string, BlockedRoadMapPayload>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var schedRec in activeScheduledByRoad.Values)
+                {
+                    combined[schedRec.RoadId] = new BlockedRoadMapPayload(
+                        schedRec.RoadId,
+                        schedRec.StatusType,
+                        schedRec.GetStatusLabel(),
+                        schedRec.GetCombinedReason(),
+                        IsScheduled: true,
+                        ScheduleWindow: schedRec.ScheduleWindowLabel,
+                        ScheduleName: schedRec.ScheduleName);
+                }
+
+                foreach (var r in draftBlockedRoads.Values)
                 {
                     r.PeakNote = GetPeakNote(r.RoadId);
-                    return new BlockedRoadMapPayload(r.RoadId, r.StatusType, r.GetStatusLabel(), r.GetCombinedReason());
-                })
-                .ToArray();
+                    combined[r.RoadId] = new BlockedRoadMapPayload(
+                        r.RoadId,
+                        r.StatusType,
+                        r.GetStatusLabel(),
+                        r.GetCombinedReason(),
+                        IsScheduled: false,
+                        ScheduleWindow: null,
+                        ScheduleName: null);
+                }
+
+                payload = combined.Values.ToArray();
+            }
+
             await JS.InvokeVoidAsync("campusMapLibre.setBlockedRoads", new object[] { payload });
         }
         catch (JSDisconnectedException) { }
@@ -374,8 +612,293 @@
     public async Task OnRoadClicked(string roadId)
     {
         if (isDisposed || string.IsNullOrWhiteSpace(roadId)) return;
+        if (!graphEdges.Any(e => e.Id == roadId)) return;
+
+        if (sidebarTab == "schedule")
+        {
+            if (editingSchedule is null)
+            {
+                // Tạo nhanh lịch mới với đoạn đường vừa bấm trên bản đồ
+                var edge = graphEdges.FirstOrDefault(e => e.Id == roadId);
+                editingSchedule = new RoadBlockSchedule
+                {
+                    Name = edge is not null ? $"Hẹn giờ chặn {edge.Name}" : "Lịch hẹn chặn đường",
+                    RoadIds = [roadId],
+                    StatusType = "closed",
+                    Recurrence = RoadScheduleRecurrence.Weekly,
+                    DaysOfWeek = [DayOfWeek.Monday],
+                    StartTime = new TimeOnly(6, 45),
+                    EndTime = new TimeOnly(8, 0),
+                    IsEnabled = true
+                };
+                isEditingExistingSchedule = false;
+                previewScheduleId = null;
+                simulatedTime = null;
+                simulatedActiveBlocks.Clear();
+                scheduleValidationError = null;
+            }
+            else
+            {
+                var idx = editingSchedule.RoadIds.FindIndex(id => string.Equals(id, roadId, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                    editingSchedule.RoadIds.RemoveAt(idx);
+                else
+                    editingSchedule.RoadIds.Add(roadId);
+
+                scheduleValidationError = null;
+            }
+
+            await SyncMapAsync();
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
         await ToggleRoadAsync(roadId);
         await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task StartCreateCustomScheduleAsync()
+    {
+        sidebarTab = "schedule";
+        previewScheduleId = null;
+        simulatedTime = null;
+        simulatedActiveBlocks.Clear();
+        scheduleValidationError = null;
+        isEditingExistingSchedule = false;
+        editingSchedule = new RoadBlockSchedule
+        {
+            Name = "",
+            Recurrence = RoadScheduleRecurrence.Weekly,
+            DaysOfWeek = [DayOfWeek.Monday],
+            StartTime = new TimeOnly(6, 30),
+            EndTime = new TimeOnly(7, 30),
+            StatusType = "closed",
+            IsEnabled = true
+        };
+        await SyncMapAsync();
+    }
+
+    private async Task StartFlagRaisingTemplateAsync()
+    {
+        sidebarTab = "schedule";
+        previewScheduleId = null;
+        simulatedTime = null;
+        simulatedActiveBlocks.Clear();
+        scheduleValidationError = null;
+        isEditingExistingSchedule = false;
+
+        var suggestedIds = graphEdges
+            .Where(e => e.Name.Contains("Sân điều lệnh", StringComparison.OrdinalIgnoreCase)
+                || e.Name.Contains("Tượng đài Bác Hồ", StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.Id)
+            .ToList();
+
+        editingSchedule = new RoadBlockSchedule
+        {
+            Name = "Chào cờ sáng Thứ Hai",
+            RoadIds = suggestedIds,
+            Recurrence = RoadScheduleRecurrence.Weekly,
+            DaysOfWeek = [DayOfWeek.Monday],
+            StartTime = new TimeOnly(6, 45),
+            EndTime = new TimeOnly(8, 0),
+            StatusType = "closed",
+            Reason = "Lễ chào cờ sáng đầu tuần, tạm cấm phương tiện qua khu vực sân điều lệnh",
+            IsEnabled = true
+        };
+
+        await SyncMapAsync();
+        if (suggestedIds.Count > 0)
+        {
+            await FlyToRoadAsync(suggestedIds[0]);
+        }
+    }
+
+    private async Task StartMorningTemplateAsync()
+    {
+        sidebarTab = "schedule";
+        previewScheduleId = null;
+        simulatedTime = null;
+        simulatedActiveBlocks.Clear();
+        scheduleValidationError = null;
+        isEditingExistingSchedule = false;
+
+        editingSchedule = new RoadBlockSchedule
+        {
+            Name = "Chặn đường buổi sáng (vào ca)",
+            Recurrence = RoadScheduleRecurrence.Weekly,
+            DaysOfWeek =
+            [
+                DayOfWeek.Monday,
+                DayOfWeek.Tuesday,
+                DayOfWeek.Wednesday,
+                DayOfWeek.Thursday,
+                DayOfWeek.Friday
+            ],
+            StartTime = new TimeOnly(6, 30),
+            EndTime = new TimeOnly(7, 30),
+            StatusType = "closed",
+            Reason = "Điều tiết giao thông buổi sáng giờ vào ca, hạn chế phương tiện qua tuyến",
+            IsEnabled = true
+        };
+
+        await SyncMapAsync();
+    }
+
+    private async Task StartEditScheduleAsync(RoadBlockSchedule schedule)
+    {
+        previewScheduleId = null;
+        simulatedTime = null;
+        simulatedActiveBlocks.Clear();
+        scheduleValidationError = null;
+        isEditingExistingSchedule = true;
+        editingSchedule = schedule.Clone();
+        await SyncMapAsync();
+        if (editingSchedule.RoadIds.Count > 0)
+        {
+            await FlyToRoadAsync(editingSchedule.RoadIds[0]);
+        }
+    }
+
+    private async Task CancelEditingScheduleAsync()
+    {
+        editingSchedule = null;
+        scheduleValidationError = null;
+        await SyncMapAsync();
+    }
+
+    private async Task SaveEditingScheduleAsync()
+    {
+        if (editingSchedule is null) return;
+
+        if (string.IsNullOrWhiteSpace(editingSchedule.Name))
+        {
+            scheduleValidationError = "Vui lòng nhập tên lịch hẹn (VD: Chào cờ sáng Thứ Hai).";
+            return;
+        }
+        if (editingSchedule.RoadIds.Count == 0)
+        {
+            scheduleValidationError = "Vui lòng chọn ít nhất 1 đoạn đường trên bản đồ hoặc trong danh sách.";
+            return;
+        }
+        if (!editingSchedule.IsValidTimeWindow)
+        {
+            scheduleValidationError = "Giờ bắt đầu và giờ kết thúc không được trùng nhau.";
+            return;
+        }
+        if (editingSchedule.Recurrence == RoadScheduleRecurrence.Weekly && editingSchedule.DaysOfWeek.Count == 0)
+        {
+            scheduleValidationError = "Vui lòng chọn ít nhất 1 thứ trong tuần.";
+            return;
+        }
+        if (editingSchedule.Recurrence == RoadScheduleRecurrence.Once && !editingSchedule.SpecificDate.HasValue)
+        {
+            scheduleValidationError = "Vui lòng chọn ngày áp dụng cho lịch một lần.";
+            return;
+        }
+
+        isBusy = true;
+        scheduleValidationError = null;
+        try
+        {
+            var savedName = editingSchedule.Name.Trim();
+            var savedSummary = editingSchedule.GetScheduleSummary();
+            var roadCount = editingSchedule.RoadIds.Count;
+
+            await RoadScheduleService.SaveScheduleAsync(editingSchedule);
+            editingSchedule = null;
+            await ReloadSchedulesAsync();
+            await SyncMapAsync();
+
+            ShowMessage($"Đã lưu lịch hẹn \"{savedName}\" ({savedSummary}) cho {roadCount} đoạn đường. Hệ thống sẽ tự động chặn & mở lại đúng giờ.");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi lưu lịch hẹn: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task DeleteScheduleAsync(string scheduleId)
+    {
+        isBusy = true;
+        try
+        {
+            var target = schedules.FirstOrDefault(s => string.Equals(s.Id, scheduleId, StringComparison.OrdinalIgnoreCase));
+            await RoadScheduleService.DeleteScheduleAsync(scheduleId);
+            if (string.Equals(previewScheduleId, scheduleId, StringComparison.OrdinalIgnoreCase))
+                previewScheduleId = null;
+
+            await ReloadSchedulesAsync();
+            await SyncMapAsync();
+            ShowMessage($"Đã xóa lịch hẹn \"{(target?.Name ?? scheduleId)}\".");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi xóa lịch hẹn: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task ToggleScheduleEnabledAsync((string Id, bool Enabled) args)
+    {
+        isBusy = true;
+        try
+        {
+            await RoadScheduleService.SetScheduleEnabledAsync(args.Id, args.Enabled);
+            await ReloadSchedulesAsync();
+            await SyncMapAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"Lỗi cập nhật trạng thái lịch: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task SetPreviewScheduleAsync(string? scheduleId)
+    {
+        previewScheduleId = scheduleId;
+        simulatedTime = null;
+        simulatedActiveBlocks.Clear();
+        await SyncMapAsync();
+
+        if (!string.IsNullOrEmpty(scheduleId))
+        {
+            var sched = schedules.FirstOrDefault(s => string.Equals(s.Id, scheduleId, StringComparison.OrdinalIgnoreCase));
+            if (sched is not null && sched.RoadIds.Count > 0)
+            {
+                await FlyToRoadAsync(sched.RoadIds[0]);
+            }
+        }
+    }
+
+    private async Task SetSimulatedTimeAsync(DateTime? targetTime)
+    {
+        simulatedTime = targetTime;
+        previewScheduleId = null;
+        if (targetTime.HasValue)
+        {
+            simulatedActiveBlocks = (await RoadScheduleService.GetActiveScheduledBlocksAsync(targetTime.Value)).ToList();
+        }
+        else
+        {
+            simulatedActiveBlocks.Clear();
+        }
+
+        await SyncMapAsync();
+        if (simulatedActiveBlocks.Count > 0)
+        {
+            await FlyToRoadAsync(simulatedActiveBlocks[0].RoadId);
+        }
     }
 
     private async Task ToggleRoadAsync(string roadId)
@@ -503,6 +1026,7 @@
     public async ValueTask DisposeAsync()
     {
         isDisposed = true;
+        RoadScheduleService.OnSchedulesChanged -= HandleSchedulesChanged;
         try
         {
             await JS.InvokeVoidAsync("campusMapLibre.dispose", MapElementId);

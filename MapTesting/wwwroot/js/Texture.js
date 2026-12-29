@@ -21,24 +21,33 @@ window.campusTextures = {
         };
     },
 
-    register: function (map) {
+    _patternCache: {},
+    _archCanvasCache: null,
+
+    register: function (map, options) {
+        const skipFacades = Boolean(options && options.skipFacades);
         const rand = this._seededRandom(202612);
 
         const addCanvas = (name, size, drawFn) => {
             if (map.hasImage(name)) return;
-            const canvas = document.createElement('canvas');
-            canvas.width = size;
-            canvas.height = size;
-            const ctx = canvas.getContext('2d');
-            drawFn(ctx, size);
-            const imgData = ctx.getImageData(0, 0, size, size);
-            map.addImage(
-                name,
-                {
+            let cached = this._patternCache[name];
+            if (!cached) {
+                const canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                drawFn(ctx, size);
+                const imgData = ctx.getImageData(0, 0, size, size);
+                cached = {
                     width: size,
                     height: size,
                     data: new Uint8Array(imgData.data.buffer)
-                },
+                };
+                this._patternCache[name] = cached;
+            }
+            map.addImage(
+                name,
+                cached,
                 { pixelRatio: 2 } // Giữ vân sắc nét khi zoom sâu
             );
         };
@@ -186,7 +195,9 @@ window.campusTextures = {
             }
         });
 
-        // 5. Vân mặt tiền tòa nhà dự phòng cho MapLibre (256px @2x)
+        // 5. Vân mặt tiền tòa nhà dự phòng cho MapLibre (chỉ sinh khi không dùng lớp 3D Three.js)
+        if (skipFacades) return;
+
         const addFacade = (name, wallColor, wallShade, windowTop, windowBottom, bandColor) => {
             addCanvas(name, 256, (ctx, s) => {
                 ctx.fillStyle = wallColor;
@@ -257,22 +268,16 @@ window.campusTextures = {
         addFacade('facade-default', '#e2e8f0', '#cbd5e1', '#334155', '#94a3b8', '#475569');
     },
 
-    // Sinh CanvasTexture chất lượng cao cho mô hình 3D Three.js
+    // Sinh CanvasTexture chất lượng cao cho mô hình 3D Three.js (có cache canvas giữa các lần init)
     createArchitecturalTextures: function (THREE) {
         if (!THREE) return null;
-        const rand = this._seededRandom(998877);
 
-        const makeTexture = (size, drawFn, repeatX = 1, repeatY = 1) => {
-            const canvas = document.createElement('canvas');
-            canvas.width = size;
-            canvas.height = size;
-            const ctx = canvas.getContext('2d');
-            drawFn(ctx, size);
+        const toThreeTexture = (canvas, repeatX = 1, repeatY = 1) => {
             const tex = new THREE.CanvasTexture(canvas);
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
             tex.repeat.set(repeatX, repeatY);
-            tex.anisotropy = 8;
+            tex.anisotropy = 4;
             if (THREE.SRGBColorSpace) {
                 tex.colorSpace = THREE.SRGBColorSpace;
             } else if (THREE.sRGBEncoding) {
@@ -282,129 +287,161 @@ window.campusTextures = {
             return tex;
         };
 
-        const buildFacade = (wallHex, accentHex, glassTop, glassBot, mullionHex, warmLights) => {
-            return makeTexture(512, (ctx, s) => {
-                ctx.fillStyle = wallHex;
-                ctx.fillRect(0, 0, s, s);
+        if (!this._archCanvasCache) {
+            const rand = this._seededRandom(998877);
+            const makeCanvas = (size, drawFn) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                drawFn(ctx, size);
+                return canvas;
+            };
 
-                // Kết cấu vữa/tường mịn
-                for (let i = 0; i < 2400; i++) {
-                    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.035)';
-                    ctx.fillRect(rand() * s, rand() * s, 2, 2);
-                }
+            const buildFacadeCanvas = (wallHex, accentHex, glassTop, glassBot, mullionHex, warmLights) => {
+                return makeCanvas(256, (ctx, s) => {
+                    ctx.fillStyle = wallHex;
+                    ctx.fillRect(0, 0, s, s);
 
-                const floors = 4;
-                const floorH = s / floors;
-                const bays = 4;
-                const bayW = s / bays;
+                    // Kết cấu vữa/tường mịn
+                    for (let i = 0; i < 600; i++) {
+                        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.035)';
+                        ctx.fillRect(rand() * s, rand() * s, 2, 2);
+                    }
 
-                for (let f = 0; f < floors; f++) {
-                    const y = f * floorH;
-                    // Dải gờ phân tầng
-                    ctx.fillStyle = accentHex;
-                    ctx.fillRect(0, y, s, 10);
-                    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-                    ctx.fillRect(0, y + 10, s, 4);
+                    const floors = 4;
+                    const floorH = s / floors;
+                    const bays = 4;
+                    const bayW = s / bays;
 
-                    for (let b = 0; b < bays; b++) {
-                        const wx = b * bayW + 18;
-                        const wy = y + 24;
-                        const ww = bayW - 36;
-                        const wh = floorH - 42;
-
-                        // Bóng hốc cửa sổ
-                        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-                        ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 8);
-
-                        // Khung nhôm
-                        ctx.fillStyle = mullionHex;
-                        ctx.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
-
-                        // Kính cửa sổ
-                        const isLit = warmLights && rand() > 0.62;
-                        const grad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-                        if (isLit) {
-                            grad.addColorStop(0, '#fef08a');
-                            grad.addColorStop(1, '#f59e0b');
-                        } else {
-                            grad.addColorStop(0, glassTop);
-                            grad.addColorStop(1, glassBot);
-                        }
-                        ctx.fillStyle = grad;
-                        ctx.fillRect(wx, wy, ww, wh);
-
-                        // Phản chiếu trời chéo
-                        ctx.fillStyle = 'rgba(255,255,255,0.22)';
-                        ctx.beginPath();
-                        ctx.moveTo(wx + 2, wy + 2);
-                        ctx.lineTo(wx + ww * 0.6, wy + 2);
-                        ctx.lineTo(wx + ww * 0.22, wy + wh - 2);
-                        ctx.lineTo(wx + 2, wy + wh - 2);
-                        ctx.closePath();
-                        ctx.fill();
-
-                        // Đố dọc + đố ngang
-                        ctx.fillStyle = mullionHex;
-                        ctx.fillRect(wx + ww * 0.5 - 1.5, wy, 3, wh);
-                        ctx.fillRect(wx, wy + wh * 0.58, ww, 2.5);
-
-                        // Bệ cửa sổ nhô nhẹ
+                    for (let f = 0; f < floors; f++) {
+                        const y = f * floorH;
+                        // Dải gờ phân tầng
                         ctx.fillStyle = accentHex;
-                        ctx.fillRect(wx - 4, wy + wh + 1, ww + 8, 5);
-                    }
-                }
-            });
-        };
+                        ctx.fillRect(0, y, s, 5);
+                        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+                        ctx.fillRect(0, y + 5, s, 2);
 
-        const buildRoofTiles = (baseHex, ridgeHex) => {
-            return makeTexture(256, (ctx, s) => {
-                ctx.fillStyle = baseHex;
-                ctx.fillRect(0, 0, s, s);
-                const rows = 12;
-                const cols = 12;
-                const rh = s / rows;
-                const cw = s / cols;
-                for (let r = 0; r < rows; r++) {
-                    ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
-                    ctx.fillRect(0, r * rh, s, rh * 0.45);
-                    ctx.fillStyle = ridgeHex;
-                    ctx.fillRect(0, (r + 1) * rh - 2, s, 2);
-                    for (let c = 0; c < cols; c++) {
-                        ctx.fillRect(c * cw, r * rh, 1.5, rh);
-                    }
-                }
-            });
-        };
+                        for (let b = 0; b < bays; b++) {
+                            const wx = b * bayW + 9;
+                            const wy = y + 12;
+                            const ww = bayW - 18;
+                            const wh = floorH - 21;
 
+                            // Bóng hốc cửa sổ
+                            ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+                            ctx.fillRect(wx - 1.5, wy - 1.5, ww + 3, wh + 4);
+
+                            // Khung nhôm
+                            ctx.fillStyle = mullionHex;
+                            ctx.fillRect(wx - 1, wy - 1, ww + 2, wh + 2);
+
+                            // Kính cửa sổ
+                            const isLit = warmLights && rand() > 0.62;
+                            const grad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+                            if (isLit) {
+                                grad.addColorStop(0, '#fef08a');
+                                grad.addColorStop(1, '#f59e0b');
+                            } else {
+                                grad.addColorStop(0, glassTop);
+                                grad.addColorStop(1, glassBot);
+                            }
+                            ctx.fillStyle = grad;
+                            ctx.fillRect(wx, wy, ww, wh);
+
+                            // Phản chiếu trời chéo
+                            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+                            ctx.beginPath();
+                            ctx.moveTo(wx + 1, wy + 1);
+                            ctx.lineTo(wx + ww * 0.6, wy + 1);
+                            ctx.lineTo(wx + ww * 0.22, wy + wh - 1);
+                            ctx.lineTo(wx + 1, wy + wh - 1);
+                            ctx.closePath();
+                            ctx.fill();
+
+                            // Đố dọc + đố ngang
+                            ctx.fillStyle = mullionHex;
+                            ctx.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
+                            ctx.fillRect(wx, wy + wh * 0.58, ww, 1.5);
+
+                            // Bệ cửa sổ nhô nhẹ
+                            ctx.fillStyle = accentHex;
+                            ctx.fillRect(wx - 2, wy + wh + 0.5, ww + 4, 2.5);
+                        }
+                    }
+                });
+            };
+
+            const buildRoofTilesCanvas = (baseHex, ridgeHex) => {
+                return makeCanvas(192, (ctx, s) => {
+                    ctx.fillStyle = baseHex;
+                    ctx.fillRect(0, 0, s, s);
+                    const rows = 10;
+                    const cols = 10;
+                    const rh = s / rows;
+                    const cw = s / cols;
+                    for (let r = 0; r < rows; r++) {
+                        ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+                        ctx.fillRect(0, r * rh, s, rh * 0.45);
+                        ctx.fillStyle = ridgeHex;
+                        ctx.fillRect(0, (r + 1) * rh - 1.5, s, 1.5);
+                        for (let c = 0; c < cols; c++) {
+                            ctx.fillRect(c * cw, r * rh, 1.2, rh);
+                        }
+                    }
+                });
+            };
+
+            this._archCanvasCache = {
+                facades: {
+                    admin: buildFacadeCanvas('#f1ece1', '#cbd5e1', '#1e3a8a', '#60a5fa', '#334155', true),
+                    academic: buildFacadeCanvas('#f4f6f8', '#cbd5e1', '#0c4a6e', '#38bdf8', '#475569', true),
+                    dining: buildFacadeCanvas('#f8efe4', '#e7d5be', '#7c2d12', '#fb923c', '#57534e', true),
+                    medical: buildFacadeCanvas('#f8fafc', '#fca5a5', '#0f766e', '#5eead4', '#475569', true),
+                    sports: buildFacadeCanvas('#e2e8f0', '#94a3b8', '#155e75', '#22d3ee', '#334155', false),
+                    parking: buildFacadeCanvas('#e5e7eb', '#9ca3af', '#4b5563', '#9ca3af', '#374151', false),
+                    monument: buildFacadeCanvas('#f5e6c8', '#d97706', '#92400e', '#fbbf24', '#78350f', false),
+                    service: buildFacadeCanvas('#e2e8f0', '#94a3b8', '#334155', '#64748b', '#475569', false)
+                },
+                roofs: {
+                    terracotta: buildRoofTilesCanvas('#b4432c', '#7c2d12'),
+                    slate: buildRoofTilesCanvas('#334155', '#1e293b'),
+                    cobalt: buildRoofTilesCanvas('#1e40af', '#172554'),
+                    concrete: makeCanvas(192, (ctx, s) => {
+                        ctx.fillStyle = '#cbd5e1';
+                        ctx.fillRect(0, 0, s, s);
+                        for (let i = 0; i < 300; i++) {
+                            ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+                            ctx.fillRect(rand() * s, rand() * s, 3, 3);
+                        }
+                        ctx.strokeStyle = 'rgba(100,116,139,0.22)';
+                        ctx.lineWidth = 1;
+                        for (let g = 0; g <= s; g += 48) {
+                            ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, s); ctx.stroke();
+                            ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(s, g); ctx.stroke();
+                        }
+                    })
+                }
+            };
+        }
+
+        const c = this._archCanvasCache;
         return {
             facades: {
-                admin: buildFacade('#f1ece1', '#cbd5e1', '#1e3a8a', '#60a5fa', '#334155', true),
-                academic: buildFacade('#f4f6f8', '#cbd5e1', '#0c4a6e', '#38bdf8', '#475569', true),
-                dining: buildFacade('#f8efe4', '#e7d5be', '#7c2d12', '#fb923c', '#57534e', true),
-                medical: buildFacade('#f8fafc', '#fca5a5', '#0f766e', '#5eead4', '#475569', true),
-                sports: buildFacade('#e2e8f0', '#94a3b8', '#155e75', '#22d3ee', '#334155', false),
-                parking: buildFacade('#e5e7eb', '#9ca3af', '#4b5563', '#9ca3af', '#374151', false),
-                monument: buildFacade('#f5e6c8', '#d97706', '#92400e', '#fbbf24', '#78350f', false),
-                service: buildFacade('#e2e8f0', '#94a3b8', '#334155', '#64748b', '#475569', false)
+                admin: toThreeTexture(c.facades.admin),
+                academic: toThreeTexture(c.facades.academic),
+                dining: toThreeTexture(c.facades.dining),
+                medical: toThreeTexture(c.facades.medical),
+                sports: toThreeTexture(c.facades.sports),
+                parking: toThreeTexture(c.facades.parking),
+                monument: toThreeTexture(c.facades.monument),
+                service: toThreeTexture(c.facades.service)
             },
             roofs: {
-                terracotta: buildRoofTiles('#b4432c', '#7c2d12'),
-                slate: buildRoofTiles('#334155', '#1e293b'),
-                cobalt: buildRoofTiles('#1e40af', '#172554'),
-                concrete: makeTexture(256, (ctx, s) => {
-                    ctx.fillStyle = '#cbd5e1';
-                    ctx.fillRect(0, 0, s, s);
-                    for (let i = 0; i < 900; i++) {
-                        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
-                        ctx.fillRect(rand() * s, rand() * s, 3, 3);
-                    }
-                    ctx.strokeStyle = 'rgba(100,116,139,0.22)';
-                    ctx.lineWidth = 1;
-                    for (let g = 0; g <= s; g += 64) {
-                        ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, s); ctx.stroke();
-                        ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(s, g); ctx.stroke();
-                    }
-                })
+                terracotta: toThreeTexture(c.roofs.terracotta),
+                slate: toThreeTexture(c.roofs.slate),
+                cobalt: toThreeTexture(c.roofs.cobalt),
+                concrete: toThreeTexture(c.roofs.concrete)
             }
         };
     }

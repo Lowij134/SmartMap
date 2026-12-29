@@ -26,13 +26,24 @@ window.campusMapLibre = {
     mapLoaded: false,
     dotNetHelper: null,
     geojsonData: null,
+    _geojsonCache: null,
+    _geojsonPromise: null,
     markers: [],
+    labelEntries: [],
     routeMarkers: [],
     blockedMarkers: [],
+    previewMarkers: [],
+    roadAlertEntries: [],
     parkingMarkers: [],
+    parkingEntries: [],
     parkingStatuses: [],
+    selectedLocationId: null,
+    _declutterRaf: null,
+    _declutterListenersAttached: false,
     blockedRoadIds: new Set(),
     blockedRoadDetails: new Map(),
+    previewRoadIds: new Set(),
+    previewRoadDetails: new Map(),
     blockedPopup: null,
     containerId: null,
     hoveredBuildingId: null,
@@ -66,11 +77,48 @@ window.campusMapLibre = {
         'san-nha-an-dong'
     ]),
 
-    init: function (elementId, dotNetHelper) {
+    _getGeoJson: function () {
+        if (this._geojsonCache) return Promise.resolve(this._geojsonCache);
+        if (!this._geojsonPromise) {
+            this._geojsonPromise = fetch('/data/campus-smart-map.json')
+                .then(res => {
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    return res.json();
+                })
+                .then(data => {
+                    this._geojsonCache = data;
+                    return data;
+                })
+                .catch(err => {
+                    this._geojsonPromise = null;
+                    console.error('Không tìm thấy file /data/campus-smart-map.json', err);
+                    return null;
+                });
+        }
+        return this._geojsonPromise;
+    },
+
+    init: function (elementId, dotNetHelper, initialState) {
         this.dispose();
         this.containerId = elementId;
         this.dotNetHelper = dotNetHelper;
         this.mapLoaded = false;
+
+        // Nhận sẵn trạng thái ban đầu (đường chặn, bãi đỗ, phương tiện) trong 1 lần Interop duy nhất
+        if (initialState && typeof initialState === 'object') {
+            if (Array.isArray(initialState.blockedRoads)) {
+                this.setBlockedRoads(initialState.blockedRoads);
+            }
+            if (Array.isArray(initialState.parkingStatuses)) {
+                this.parkingStatuses = initialState.parkingStatuses;
+            }
+            if (initialState.travelMode) {
+                this.currentTravelMode = initialState.travelMode;
+            }
+        }
+
+        // Đảm bảo fetch GeoJSON chạy song song ngay lúc MapLibre khởi tạo WebGL context
+        const geojsonTask = this._getGeoJson();
 
         this.map = new maplibregl.Map({
             container: elementId,
@@ -97,20 +145,15 @@ window.campusMapLibre = {
 
         const currentMap = this.map;
         this.map.on('load', async () => {
-            const response = await fetch('/data/campus-smart-map.json', { cache: 'no-cache' });
-            if (this.map !== currentMap) return;
-            if (!response.ok) {
-                console.error('Không tìm thấy file /data/campus-smart-map.json');
-                return;
-            }
-            const geojsonData = await response.json();
-            if (this.map !== currentMap) return;
+            const geojsonData = await geojsonTask;
+            if (this.map !== currentMap || !geojsonData) return;
             this.geojsonData = geojsonData;
 
-            // 0. Nạp texture từ Texture.js TRƯỚC khi tạo các layer
+            // 0. Nạp texture từ Texture.js TRƯỚC khi tạo các layer (bỏ qua 8 facade MapLibre nếu đã có Three.js)
             const hasTextures = Boolean(window.campusTextures);
+            const willUse3DWorld = Boolean(window.Campus3DLayer && typeof THREE !== 'undefined');
             if (hasTextures) {
-                window.campusTextures.register(this.map);
+                window.campusTextures.register(this.map, { skipFacades: willUse3DWorld });
             } else {
                 console.warn('Chưa nạp Texture.js — đang dùng màu phẳng mặc định.');
             }
@@ -140,6 +183,11 @@ window.campusMapLibre = {
             });
 
             this.map.addSource('blocked-roads', {
+                type: 'geojson',
+                data: { type: 'FeatureCollection', features: [] }
+            });
+
+            this.map.addSource('scheduled-preview-roads', {
                 type: 'geojson',
                 data: { type: 'FeatureCollection', features: [] }
             });
@@ -273,6 +321,31 @@ window.campusMapLibre = {
                 }
             });
 
+            // 4b. Lớp xem trước các tuyến đường có lịch chặn sắp tới (không chặn GPS snap)
+            this.map.addLayer({
+                id: 'campus-preview-casing',
+                type: 'line',
+                source: 'scheduled-preview-roads',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: {
+                    'line-color': '#EDE9FE',
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 16, 8, 20, 24],
+                    'line-opacity': 0.92
+                }
+            });
+
+            this.map.addLayer({
+                id: 'campus-preview-line',
+                type: 'line',
+                source: 'scheduled-preview-roads',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: {
+                    'line-color': '#7C3AED',
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 16, 4, 20, 13],
+                    'line-dasharray': [2, 1.5]
+                }
+            });
+
             // 4c. Lớp hiển thị các đoạn đường đang bị chặn (sửa chữa / hỏng)
             this.map.addLayer({
                 id: 'campus-blocked-casing',
@@ -385,7 +458,7 @@ window.campusMapLibre = {
                 type: 'fill-extrusion',
                 source: 'campus',
                 filter: ['==', ['get', 'category'], 'building'],
-                paint: hasTextures
+                paint: (hasTextures && !has3DWorld)
                     ? {
                         'fill-extrusion-pattern': [
                             'match', ['get', 'subCategory'],
@@ -400,7 +473,7 @@ window.campusMapLibre = {
                         ],
                         'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
                         'fill-extrusion-base': 0,
-                        'fill-extrusion-opacity': has3DWorld ? 0 : 0.96,
+                        'fill-extrusion-opacity': 0.96,
                         'fill-extrusion-vertical-gradient': true
                     }
                     : {
@@ -480,9 +553,11 @@ window.campusMapLibre = {
             }
 
             this.mapLoaded = true;
+            this._attachDeclutterListeners();
             this._syncBlockedRoadsLayer();
             this._syncParkingLayer();
             this._applyTravelModeStyle(this.currentTravelMode);
+            this._scheduleDeclutter();
             if (this.isRoadPickMode) {
                 this.map.getCanvas().style.cursor = 'crosshair';
             }
@@ -549,6 +624,7 @@ window.campusMapLibre = {
                     }
                     this.custom3DLayer?.setHoveredBuilding(nextHoverId);
                     this.hoveredBuildingId = nextHoverId;
+                    this._scheduleDeclutter();
                 }
             });
         });
@@ -572,17 +648,34 @@ window.campusMapLibre = {
         const items = (args.length === 1 && Array.isArray(args[0])) ? args[0] : args.flat();
         this.blockedRoadIds = new Set();
         this.blockedRoadDetails = new Map();
+        this.previewRoadIds = new Set();
+        this.previewRoadDetails = new Map();
         items.forEach(item => {
             if (typeof item === 'string') {
                 this.blockedRoadIds.add(item);
             } else if (item && (item.roadId || item.RoadId)) {
                 const id = item.roadId || item.RoadId;
-                this.blockedRoadIds.add(id);
-                this.blockedRoadDetails.set(id, {
+                const isPreview = Boolean(item.isPreview || item.IsPreview);
+                const detail = {
                     statusType: item.statusType || item.StatusType || 'maintenance',
                     statusLabel: item.statusLabel || item.StatusLabel || '',
-                    reason: item.reason || item.Reason || ''
-                });
+                    reason: item.reason || item.Reason || '',
+                    isScheduled: Boolean(item.isScheduled || item.IsScheduled),
+                    scheduleWindow: item.scheduleWindow || item.ScheduleWindow || '',
+                    scheduleName: item.scheduleName || item.ScheduleName || '',
+                    isPreview
+                };
+                if (isPreview) {
+                    if (!this.blockedRoadIds.has(id)) {
+                        this.previewRoadIds.add(id);
+                        this.previewRoadDetails.set(id, detail);
+                    }
+                } else {
+                    this.blockedRoadIds.add(id);
+                    this.blockedRoadDetails.set(id, detail);
+                    this.previewRoadIds.delete(id);
+                    this.previewRoadDetails.delete(id);
+                }
             }
         });
         this._syncBlockedRoadsLayer();
@@ -608,11 +701,21 @@ window.campusMapLibre = {
         const blockedFeatures = (this.geojsonData.features || []).filter(
             f => f.properties?.category === 'road' && this.blockedRoadIds.has(f.properties?.id)
         );
+        const previewFeatures = (this.geojsonData.features || []).filter(
+            f => f.properties?.category === 'road' && this.previewRoadIds.has(f.properties?.id)
+        );
 
         if (this.map.getSource('blocked-roads')) {
             this.map.getSource('blocked-roads').setData({
                 type: 'FeatureCollection',
                 features: blockedFeatures
+            });
+        }
+
+        if (this.map.getSource('scheduled-preview-roads')) {
+            this.map.getSource('scheduled-preview-roads').setData({
+                type: 'FeatureCollection',
+                features: previewFeatures
             });
         }
 
@@ -622,67 +725,252 @@ window.campusMapLibre = {
         }
         this.blockedMarkers.forEach(m => m.remove());
         this.blockedMarkers = [];
+        this.previewMarkers.forEach(m => m.remove());
+        this.previewMarkers = [];
+        this.roadAlertEntries = [];
 
-        blockedFeatures.forEach(f => {
+        const getRoadMidpoint = (f) => {
             const coords = f.geometry?.coordinates;
-            if (!Array.isArray(coords) || coords.length < 2) return;
-            const mid = [
-                (coords[0][0] + coords[coords.length - 1][0]) / 2,
-                (coords[0][1] + coords[coords.length - 1][1]) / 2
-            ];
+            if (!Array.isArray(coords) || coords.length < 2) return null;
+            const midIdx = Math.floor(coords.length / 2);
+            if (coords.length === 2) {
+                return [
+                    (coords[0][0] + coords[1][0]) / 2,
+                    (coords[0][1] + coords[1][1]) / 2
+                ];
+            }
+            return coords[midIdx];
+        };
 
-            const detail = this.blockedRoadDetails.get(f.properties.id);
-            const label = detail?.statusLabel || 'Đường đang chặn (sửa / hỏng)';
-            const reason = detail?.reason;
-            const type = detail?.statusType;
-            const badge = type === 'damaged'
-                ? { text: '⚠️ Đường hỏng', bg: '#DC2626', color: '#FFFFFF', border: '#FFFFFF' }
-                : type === 'closed'
-                    ? { text: '⛔ Cấm đường', bg: '#991B1B', color: '#FFFFFF', border: '#FCA5A5' }
-                    : { text: '🚧 Đang sửa', bg: '#FEF08A', color: '#B91C1C', border: '#DC2626' };
+        // Gom cụm các đoạn đường cùng sự kiện/lịch hoặc chặn thủ công kề nhau để chỉ hiện 1 badge gọn gàng
+        const buildAlertGroups = (features, detailsMap, isPreview) => {
+            const groupedByKey = new Map();
+            const manualItems = [];
 
-            const el = document.createElement('div');
-            el.textContent = badge.text;
-            el.title = `${label}: ${f.properties.name} (${f.properties.id})${reason ? ' — ' + reason : ''}`;
-            el.style.cssText =
+            features.forEach(f => {
+                const mid = getRoadMidpoint(f);
+                if (!mid) return;
+                const detail = detailsMap.get(f.properties.id) || {};
+                const item = { feature: f, detail, mid };
+
+                if (isPreview || detail.isScheduled) {
+                    const key = `${isPreview ? 'prev' : 'sched'}|${detail.scheduleName || detail.statusLabel || ''}|${detail.scheduleWindow || ''}`;
+                    if (!groupedByKey.has(key)) {
+                        groupedByKey.set(key, { isPreview, detail, items: [] });
+                    }
+                    groupedByKey.get(key).items.push(item);
+                } else {
+                    manualItems.push(item);
+                }
+            });
+
+            const groups = Array.from(groupedByKey.values());
+
+            // Gom thêm các đoạn chặn thủ công cùng loại + cùng lý do nằm gần nhau (<= 65m)
+            const visited = new Array(manualItems.length).fill(false);
+            for (let i = 0; i < manualItems.length; i++) {
+                if (visited[i]) continue;
+                visited[i] = true;
+                const seed = manualItems[i];
+                const cluster = [seed];
+                for (let j = i + 1; j < manualItems.length; j++) {
+                    if (visited[j]) continue;
+                    const cand = manualItems[j];
+                    if ((cand.detail.statusType || 'maintenance') === (seed.detail.statusType || 'maintenance')
+                        && (cand.detail.reason || '') === (seed.detail.reason || '')
+                        && this._approxMeters(seed.mid, cand.mid) <= 65) {
+                        visited[j] = true;
+                        cluster.push(cand);
+                    }
+                }
+                groups.push({ isPreview: false, detail: seed.detail, items: cluster });
+            }
+
+            return groups;
+        };
+
+        const pickClusterAnchor = (items) => {
+            if (items.length === 1) return items[0].mid;
+            let sumLng = 0;
+            let sumLat = 0;
+            items.forEach(it => {
+                sumLng += it.mid[0];
+                sumLat += it.mid[1];
+            });
+            const centroid = [sumLng / items.length, sumLat / items.length];
+            // Chọn trung điểm của đoạn đường gần tâm cụm nhất để badge nằm ngay trên tuyến đường
+            let best = items[0].mid;
+            let bestDist = Infinity;
+            items.forEach(it => {
+                const d = this._approxMeters(centroid, it.mid);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = it.mid;
+                }
+            });
+            return best;
+        };
+
+        const renderGroupMarker = (group) => {
+            const { isPreview, detail, items } = group;
+            if (!items || items.length === 0) return;
+
+            const anchor = pickClusterAnchor(items);
+            const count = items.length;
+            const label = detail?.statusLabel || 'Đường đang chặn';
+            const reason = detail?.reason || '';
+            const type = detail?.statusType || 'maintenance';
+            const isScheduled = Boolean(detail?.isScheduled);
+            const scheduleWindow = detail?.scheduleWindow || '';
+            const scheduleName = detail?.scheduleName || '';
+
+            let badge;
+            if (isPreview) {
+                const textParts = [scheduleName, scheduleWindow].filter(Boolean);
+                const baseText = textParts.length ? textParts.join(' • ') : 'Lịch chặn đường';
+                badge = {
+                    text: `🗓️ ${baseText}${count > 1 ? ` (${count} đoạn)` : ''}`,
+                    bg: '#F5F3FF',
+                    color: '#5B21B6',
+                    border: '#7C3AED'
+                };
+            } else if (isScheduled) {
+                const schedText = scheduleName && scheduleWindow
+                    ? `⏰ ${scheduleName} (${scheduleWindow})`
+                    : (scheduleName ? `⏰ ${scheduleName}` : (scheduleWindow ? `⏰ ${scheduleWindow}` : '⏰ Cấm theo lịch'));
+                badge = {
+                    text: `${schedText}${count > 1 ? ` • ${count} đoạn` : ''}`,
+                    bg: '#6D28D9',
+                    color: '#FFFFFF',
+                    border: '#DDD6FE'
+                };
+            } else if (type === 'damaged') {
+                badge = { text: `⚠️ Đường hỏng${count > 1 ? ` (${count})` : ''}`, bg: '#DC2626', color: '#FFFFFF', border: '#FFFFFF' };
+            } else if (type === 'closed') {
+                badge = { text: `⛔ Cấm đường${count > 1 ? ` (${count})` : ''}`, bg: '#991B1B', color: '#FFFFFF', border: '#FCA5A5' };
+            } else {
+                badge = { text: `🚧 Đang sửa${count > 1 ? ` (${count})` : ''}`, bg: '#FEF08A', color: '#B91C1C', border: '#DC2626' };
+            }
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'cm-marker-wrap is-interactive';
+
+            const inner = document.createElement('div');
+            inner.className = 'cm-marker-inner';
+            inner.textContent = badge.text;
+            inner.style.cssText =
                 `background:${badge.bg};color:${badge.color};border:2px solid ${badge.border};` +
-                'padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap;z-index:15;' +
-                'box-shadow:0 3px 10px rgba(185,19,28,0.5);cursor:' + (this.isRoadPickMode ? 'pointer' : 'help') + ';';
+                'padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap;' +
+                'max-width:240px;overflow:hidden;text-overflow:ellipsis;display:inline-block;' +
+                `box-shadow:0 3px 10px ${isPreview ? 'rgba(124,58,237,0.28)' : 'rgba(185,19,28,0.45)'};` +
+                'cursor:' + (this.isRoadPickMode ? 'pointer' : 'help') + ';';
 
-            el.addEventListener('click', (ev) => {
+            const roadNames = items.map(it => it.feature.properties.name || it.feature.properties.id);
+            inner.title = `${isPreview ? '🗓️ Lịch sắp tới - ' : (isScheduled ? '⏰ Đang chặn theo lịch - ' : '')}${scheduleName || label}: ` +
+                `${count > 1 ? `${count} đoạn đường (${roadNames.join(', ')})` : roadNames[0]}` +
+                `${scheduleWindow ? ' [' + scheduleWindow + ']' : ''}${reason ? ' — ' + reason : ''}`;
+
+            inner.addEventListener('click', (ev) => {
                 ev.stopPropagation();
-                if (this.isRoadPickMode) {
+                if (this.isRoadPickMode && count === 1) {
                     if (this.dotNetHelper) {
-                        this.dotNetHelper.invokeMethodAsync('OnRoadClicked', f.properties.id);
+                        this.dotNetHelper.invokeMethodAsync('OnRoadClicked', items[0].feature.properties.id);
                     }
                     return;
                 }
 
                 if (this.blockedPopup) this.blockedPopup.remove();
                 const box = document.createElement('div');
-                box.style.cssText = 'font-size:12.5px;line-height:1.4;max-width:240px;';
-                const title = document.createElement('div');
-                title.style.cssText = 'font-weight:700;color:#B91C1C;';
-                title.textContent = label;
-                const name = document.createElement('div');
-                name.textContent = f.properties.name || f.properties.id;
-                box.appendChild(title);
-                box.appendChild(name);
-                if (reason) {
-                    const note = document.createElement('div');
-                    note.style.cssText = 'color:#475569;margin-top:2px;';
-                    note.textContent = 'Ghi chú: ' + reason;
-                    box.appendChild(note);
+                box.style.cssText = 'font-size:12.5px;line-height:1.45;max-width:270px;';
+
+                const titleEl = document.createElement('div');
+                titleEl.style.cssText = (isScheduled || isPreview)
+                    ? 'font-weight:700;color:#6D28D9;margin-bottom:2px;'
+                    : 'font-weight:700;color:#B91C1C;margin-bottom:2px;';
+                titleEl.textContent = isPreview
+                    ? `🗓️ ${scheduleName || 'Lịch chặn đường'} (sắp tới)`
+                    : isScheduled
+                        ? `⏰ ${scheduleName || label}`
+                        : label;
+                box.appendChild(titleEl);
+
+                if (scheduleWindow) {
+                    const schedEl = document.createElement('div');
+                    schedEl.style.cssText = 'color:#5B21B6;font-weight:600;font-size:11.5px;margin-bottom:3px;';
+                    schedEl.textContent = `Khung giờ: ${scheduleWindow}`;
+                    box.appendChild(schedEl);
                 }
+
+                if (reason) {
+                    const noteEl = document.createElement('div');
+                    noteEl.style.cssText = 'color:#475569;font-size:11.5px;margin-bottom:4px;';
+                    noteEl.textContent = `Ghi chú: ${reason}`;
+                    box.appendChild(noteEl);
+                }
+
+                const listTitle = document.createElement('div');
+                listTitle.style.cssText = 'font-size:11px;font-weight:700;color:#334155;margin-top:4px;';
+                listTitle.textContent = count > 1 ? `Phạm vi (${count} đoạn đường):` : 'Đoạn đường:';
+                box.appendChild(listTitle);
+
+                const listEl = document.createElement('div');
+                listEl.style.cssText = 'display:flex;flex-direction:column;gap:3px;margin-top:3px;max-height:120px;overflow-y:auto;';
+                items.forEach(it => {
+                    const rId = it.feature.properties.id;
+                    const rName = it.feature.properties.name || rId;
+                    if (this.isRoadPickMode) {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.textContent = `• ${rName}`;
+                        btn.style.cssText = 'text-align:left;border:1px solid #E2E8F0;background:#F8FAFC;border-radius:6px;padding:3px 7px;font-size:11.5px;color:#0F2942;cursor:pointer;';
+                        btn.addEventListener('click', () => {
+                            if (this.dotNetHelper) {
+                                this.dotNetHelper.invokeMethodAsync('OnRoadClicked', rId);
+                            }
+                            if (this.blockedPopup) this.blockedPopup.remove();
+                        });
+                        listEl.appendChild(btn);
+                    } else {
+                        const row = document.createElement('div');
+                        row.style.cssText = 'font-size:11.5px;color:#334155;';
+                        row.textContent = `• ${rName}`;
+                        listEl.appendChild(row);
+                    }
+                });
+                box.appendChild(listEl);
+
                 this.blockedPopup = new maplibregl.Popup({ offset: 14, closeButton: true })
-                    .setLngLat(mid)
+                    .setLngLat(anchor)
                     .setDOMContent(box)
                     .addTo(this.map);
             });
 
-            const marker = new maplibregl.Marker({ element: el }).setLngLat(mid).addTo(this.map);
-            this.blockedMarkers.push(marker);
-        });
+            wrapper.appendChild(inner);
+            const marker = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
+                .setLngLat(anchor)
+                .addTo(this.map);
+            wrapper.style.zIndex = isPreview ? '14' : '16';
+
+            if (isPreview) this.previewMarkers.push(marker);
+            else this.blockedMarkers.push(marker);
+
+            this.roadAlertEntries.push({
+                marker,
+                wrapper,
+                inner,
+                coord: anchor,
+                isPreview,
+                priority: isPreview ? 108 : 116,
+                size: null
+            });
+        };
+
+        const activeGroups = buildAlertGroups(blockedFeatures, this.blockedRoadDetails, false);
+        const previewGroups = buildAlertGroups(previewFeatures, this.previewRoadDetails, true);
+        activeGroups.forEach(renderGroupMarker);
+        previewGroups.forEach(renderGroupMarker);
+
+        this._scheduleDeclutter();
     },
 
     setTravelMode: function (mode) {
@@ -743,9 +1031,58 @@ window.campusMapLibre = {
         }
     },
 
+    setSelectedLocation: function (locationId) {
+        this.selectedLocationId = locationId || null;
+        this._scheduleDeclutter();
+    },
+
+    _attachDeclutterListeners: function () {
+        if (!this.map || this._declutterListenersAttached) return;
+        const trigger = () => this._scheduleDeclutter();
+        this.map.on('move', trigger);
+        this.map.on('zoom', trigger);
+        this.map.on('rotate', trigger);
+        this.map.on('pitch', trigger);
+        this.map.on('resize', trigger);
+        this._declutterListenersAttached = true;
+    },
+
+    _scheduleDeclutter: function () {
+        if (!this.map || !this.mapLoaded) return;
+        if (this._declutterRaf !== null) return;
+        this._declutterRaf = requestAnimationFrame(() => {
+            this._declutterRaf = null;
+            this._updateMarkerDeclutter();
+        });
+    },
+
+    _getLabelMeta: function (p) {
+        const majorIds = new Set(['nha-hieu-bo', 'hoi-truong-lon', 'nha-an', 'benh-xa', 'thu-vien', 'nha-the-chat']);
+        const minorIds = new Set(['kho', 'cang-tin', 'nha-bom', 'be-boi', 'tuong-dai-bac']);
+
+        if (p.category === 'gate') {
+            return { tier: 1, minZoom: 0, priority: 95 };
+        }
+        if (majorIds.has(p.id)) {
+            return { tier: 1, minZoom: 0, priority: 85 };
+        }
+        if (minorIds.has(p.id)) {
+            return { tier: 3, minZoom: 17.8, priority: 42 };
+        }
+        if (p.category === 'building') {
+            return {
+                tier: 2,
+                minZoom: 16.0,
+                priority: p.subCategory === 'parking' ? 62 : 70
+            };
+        }
+        return { tier: 2, minZoom: 16.4, priority: 56 };
+    },
+
     _renderMarkers: function (geojsonData) {
         this.markers.forEach(m => m.remove());
         this.markers = [];
+        this.labelEntries = [];
 
         const highlightIds = new Set(['san-chao-co', 'san-dieu-lenh-can-bo', 'vuon-hoa', 'be-boi', 'san-tap-lai-xe-t3']);
 
@@ -761,25 +1098,155 @@ window.campusMapLibre = {
                 const coord = p.center || (f.geometry.type === 'Point' ? f.geometry.coordinates : null);
                 if (!coord) return;
 
-                const label = document.createElement('div');
-                label.textContent = p.name;
-
                 const isGate = p.category === 'gate';
                 const isBuilding = p.category === 'building';
                 const accent = p.color || '#0076BE';
+                const meta = this._getLabelMeta(p);
 
-                label.style.cssText = isGate
+                const wrapper = document.createElement('div');
+                wrapper.className = 'cm-marker-wrap';
+
+                const inner = document.createElement('div');
+                inner.className = 'cm-marker-inner';
+                inner.textContent = p.name;
+                inner.style.cssText = isGate
                     ? 'background:#16a34a;color:#fff;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;pointer-events:none;white-space:nowrap;border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);'
                     : isBuilding
                         ? `background:rgba(0,42,74,0.88);color:#fff;padding:2px 6px;border-radius:4px;border-left:3px solid ${accent};font-size:11px;font-weight:600;pointer-events:none;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,0.28);`
                         : 'background:rgba(255,255,255,0.92);color:#0B2540;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:600;pointer-events:none;white-space:nowrap;border:1px solid #C4D5E6;box-shadow:0 1px 3px rgba(0,0,0,0.12);';
 
-                const marker = new maplibregl.Marker({ element: label })
+                wrapper.appendChild(inner);
+
+                const marker = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
                     .setLngLat(coord)
                     .addTo(this.map);
 
+                wrapper.style.zIndex = isGate ? '9' : (meta.tier === 1 ? '7' : '5');
                 this.markers.push(marker);
+                this.labelEntries.push({
+                    id: p.id,
+                    marker,
+                    wrapper,
+                    inner,
+                    coord,
+                    isGate,
+                    isParkingBuilding: p.subCategory === 'parking',
+                    tier: meta.tier,
+                    minZoom: meta.minZoom,
+                    priority: meta.priority,
+                    size: null
+                });
             });
+
+        this._scheduleDeclutter();
+    },
+
+    _updateMarkerDeclutter: function () {
+        if (!this.map || !this.mapLoaded) return;
+
+        const zoom = this.map.getZoom();
+        const activeParkingIds = new Set((this.parkingEntries || []).map(e => e.lotId));
+
+        const acceptedBoxes = [];
+        const pad = 4;
+
+        const overlaps = (box) => {
+            for (let i = 0; i < acceptedBoxes.length; i++) {
+                const b = acceptedBoxes[i];
+                if (box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const measureBox = (entry, fallbackW, fallbackH) => {
+            if (!entry.size) {
+                const w = entry.inner.offsetWidth || fallbackW;
+                const h = entry.inner.offsetHeight || fallbackH;
+                entry.size = { w, h };
+            }
+            const pt = this.map.project(entry.coord);
+            const hw = entry.size.w / 2 + pad;
+            const hh = entry.size.h / 2 + pad;
+            return { x1: pt.x - hw, y1: pt.y - hh, x2: pt.x + hw, y2: pt.y + hh };
+        };
+
+        // 0. Dự trữ vùng cho ghim chỉ đường A / P / B
+        (this.routeMarkers || []).forEach(m => {
+            const lngLat = m.getLngLat?.();
+            if (!lngLat) return;
+            const pt = this.map.project([lngLat.lng, lngLat.lat]);
+            acceptedBoxes.push({ x1: pt.x - 18, y1: pt.y - 18, x2: pt.x + 18, y2: pt.y + 18 });
+        });
+
+        const candidates = [];
+
+        // 1. Cảnh báo / Lịch chặn đường (đã gom cụm)
+        (this.roadAlertEntries || []).forEach(entry => {
+            candidates.push({
+                entry,
+                priority: entry.priority,
+                forceShow: false,
+                fallbackW: 140,
+                fallbackH: 24
+            });
+        });
+
+        // 2. Bãi đỗ xe (giữ nguyên style pill cũ, đặt ngay tâm để thay nhãn tòa nhà trùng)
+        (this.parkingEntries || []).forEach(entry => {
+            const isLocSelected = Boolean(this.selectedLocationId && entry.lotId === this.selectedLocationId);
+            const isHighlighted = entry.isSelected || isLocSelected;
+            entry.wrapper.style.zIndex = isHighlighted ? '20' : '12';
+            candidates.push({
+                entry,
+                priority: isHighlighted ? 132 : 92,
+                forceShow: isHighlighted,
+                fallbackW: 110,
+                fallbackH: 24
+            });
+        });
+
+        // 3. Nhãn tòa nhà / cổng / khu vực (ẩn nhãn bãi xe trùng + phân cấp theo zoom)
+        (this.labelEntries || []).forEach(entry => {
+            const isSelected = Boolean(this.selectedLocationId && entry.id === this.selectedLocationId);
+            const isHovered = Boolean(this.hoveredBuildingId && entry.id === this.hoveredBuildingId);
+
+            // Gộp nhãn trùng: đã có pill bãi xe thì ẩn nhãn tòa nhà mặc định của bãi xe đó
+            if (entry.isParkingBuilding && activeParkingIds.has(entry.id)) {
+                entry.inner.classList.add('is-hidden');
+                return;
+            }
+
+            if (zoom < entry.minZoom && !isSelected && !isHovered) {
+                entry.inner.classList.add('is-hidden');
+                return;
+            }
+
+            if (isSelected) entry.wrapper.style.zIndex = '22';
+            else if (isHovered) entry.wrapper.style.zIndex = '21';
+            else entry.wrapper.style.zIndex = entry.isGate ? '9' : (entry.tier === 1 ? '7' : '5');
+
+            candidates.push({
+                entry,
+                priority: isSelected ? 135 : (isHovered ? 130 : entry.priority),
+                forceShow: isSelected || isHovered,
+                fallbackW: 72,
+                fallbackH: 22
+            });
+        });
+
+        candidates.sort((a, b) => b.priority - a.priority);
+
+        candidates.forEach(c => {
+            const box = measureBox(c.entry, c.fallbackW, c.fallbackH);
+            if (c.forceShow || !overlaps(box)) {
+                c.entry.inner.classList.remove('is-hidden');
+                acceptedBoxes.push(box);
+            } else {
+                c.entry.inner.classList.add('is-hidden');
+            }
+        });
     },
 
     flyTo: function (lng, lat) {
@@ -850,6 +1317,7 @@ window.campusMapLibre = {
         if (fitView && !this.isGpsNavigating) {
             this._fitRouteBounds(coordinates, 70);
         }
+        this._scheduleDeclutter();
     },
 
     clearRoute: function () {
@@ -859,6 +1327,7 @@ window.campusMapLibre = {
         this._setLineSource('route-walk', null);
         this.routeMarkers.forEach(m => m.remove());
         this.routeMarkers = [];
+        this._scheduleDeclutter();
     },
 
     // ==================== GÓC NHÌN PHỐ (STREET VIEW 3D) ====================
@@ -1047,6 +1516,8 @@ window.campusMapLibre = {
         }
         this.blockedRoadIds = new Set();
         this.blockedRoadDetails = new Map();
+        this.previewRoadIds = new Set();
+        this.previewRoadDetails = new Map();
         this.stopGpsTracking(false);
         this.stopNavigation(false);
         this.gpsDragListenerAttached = false;
@@ -1057,14 +1528,25 @@ window.campusMapLibre = {
         this.hoveredBuildingId = null;
         this.hoveredRoadId = null;
         this.custom3DLayer = null;
+        if (this._declutterRaf !== null) {
+            cancelAnimationFrame(this._declutterRaf);
+            this._declutterRaf = null;
+        }
+        this._declutterListenersAttached = false;
+        this.selectedLocationId = null;
         this.markers.forEach(m => m.remove());
         this.markers = [];
+        this.labelEntries = [];
         this.routeMarkers.forEach(m => m.remove());
         this.routeMarkers = [];
         this.blockedMarkers.forEach(m => m.remove());
         this.blockedMarkers = [];
+        this.previewMarkers.forEach(m => m.remove());
+        this.previewMarkers = [];
+        this.roadAlertEntries = [];
         this.parkingMarkers.forEach(m => m.remove());
         this.parkingMarkers = [];
+        this.parkingEntries = [];
         this.parkingStatuses = [];
         if (this.map) {
             this.map.remove();
@@ -1081,6 +1563,7 @@ window.campusMapLibre = {
         if (!this.map || !this.mapLoaded || !this.geojsonData) return;
         this.parkingMarkers.forEach(m => m.remove());
         this.parkingMarkers = [];
+        this.parkingEntries = [];
 
         (this.parkingStatuses || []).forEach(p => {
             const id = p.lotId || p.LotId;
@@ -1104,27 +1587,48 @@ window.campusMapLibre = {
                             : { bg: '#16A34A', border: '#BBF7D0' };
 
             const selectedStyle = isSelected
-                ? 'border:2.5px solid #FFFFFF;box-shadow:0 0 0 3px rgba(22,163,74,0.45),0 4px 14px rgba(0,0,0,0.38);z-index:20;'
-                : 'box-shadow:0 3px 10px rgba(0,0,0,0.3);z-index:12;';
+                ? 'border:2.5px solid #FFFFFF;box-shadow:0 0 0 3px rgba(22,163,74,0.45),0 4px 14px rgba(0,0,0,0.38);'
+                : 'box-shadow:0 3px 10px rgba(0,0,0,0.3);';
 
-            const el = document.createElement('div');
-            el.textContent = badgeText;
-            el.title = detailText;
-            el.style.cssText =
+            const wrapper = document.createElement('div');
+            wrapper.className = 'cm-marker-wrap is-interactive';
+
+            const inner = document.createElement('div');
+            inner.className = 'cm-marker-inner';
+            inner.textContent = badgeText;
+            inner.title = detailText;
+            inner.style.cssText =
                 `background:${colors.bg};color:#fff;border:2px solid ${colors.border};` +
                 'padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;' +
-                `white-space:nowrap;margin-top:-28px;cursor:pointer;${selectedStyle}`;
+                `white-space:nowrap;cursor:pointer;${selectedStyle}`;
 
-            el.addEventListener('click', (e) => {
+            wrapper.appendChild(inner);
+
+            inner.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (this.dotNetHelper) {
                     this.dotNetHelper.invokeMethodAsync('OnLocationSelected', id);
                 }
             });
 
-            const marker = new maplibregl.Marker({ element: el }).setLngLat(center).addTo(this.map);
+            const marker = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
+                .setLngLat(center)
+                .addTo(this.map);
+            wrapper.style.zIndex = isSelected ? '20' : '12';
+
             this.parkingMarkers.push(marker);
+            this.parkingEntries.push({
+                lotId: id,
+                marker,
+                wrapper,
+                inner,
+                coord: center,
+                isSelected,
+                size: null
+            });
         });
+
+        this._scheduleDeclutter();
     },
 
     drawParkingRoute: function (driveCoords, walkCoords, mode, lotLabel, fitView = true) {
@@ -1168,6 +1672,7 @@ window.campusMapLibre = {
         if (fitView && !this.isGpsNavigating) {
             this._fitRouteBounds(allCoords, 75);
         }
+        this._scheduleDeclutter();
     },
 
     // ==================== GPS TRACKING (WEB GEOLOCATION API) ====================
@@ -1794,3 +2299,8 @@ window.campusMapLibre = {
         return true;
     }
 };
+
+// Tải trước campus-smart-map.json ngay khi script nạp xong (song song với SignalR)
+if (typeof window !== 'undefined' && window.campusMapLibre) {
+    window.campusMapLibre._getGeoJson();
+}
